@@ -1,5 +1,6 @@
+import { AdminPaidModelControl } from './components/AdminPaidModelControl';
 import { PaidGeminiSettings } from './components/PaidGeminiSettings';
-import { setPaidGeminiKey } from './services/paidGemini';
+import { setPaidGeminiKey, type PaidModelPolicyStatus } from './services/paidGemini';
 import { parseAnnotation, serializeAnnotation, isSectionUnsure, type AnnotationSection, type GlobalMetadata } from "./utils/annotationForm";
 import { ManualMode } from './components/ManualMode';
 import { AnnotationGuidelines } from './components/AnnotationGuidelines';
@@ -114,17 +115,29 @@ function ResearchContext({ research }: { research?: ResearchReport }) {
 
 const IMPORTED_TRACK_NOTE = "Audio imported. Analyze this track to generate its annotation.";
 
-export default function App() {
+export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user' }) {
   const [manualMode,setManualMode]=useState(false);
   const [manualMarks,setManualMarks]=useState<{id:number;times:number[]}>({id:0,times:[]});
   const [preferredModel, setSelectedModel] = useState<ModelId>(() => {
     try { const stored = localStorage.getItem('aces_music_model'); return isModelId(stored) ? stored : DEFAULT_MODEL; }
     catch { return DEFAULT_MODEL; }
   });
+  const [sessionRole, setSessionRole] = useState<'admin' | 'user'>(userRole);
+  useEffect(() => { setSessionRole(userRole); }, [userRole]);
+  const isAdmin = sessionRole === 'admin';
+  const [paidModelStatus, setPaidModelStatus] = useState<PaidModelPolicyStatus | null>(null);
   const [geminiAccess, setGeminiAccess] = useState<{neon: boolean} | null>(null);
-  const neonAvailable = geminiAccess?.neon === true;
+  const paidModelAllowed = isAdmin || (paidModelStatus?.allowed ?? true);
+  const serverNeonAvailable = Boolean(paidModelAllowed && paidModelStatus?.serverNeonAvailable);
+  const neonAvailable = Boolean(paidModelAllowed && (geminiAccess?.neon === true || serverNeonAvailable));
   const selectedModel = preferredModel === GEMINI_NEON_MODEL && !neonAvailable ? DEFAULT_MODEL : preferredModel;
   useEffect(() => () => setPaidGeminiKey(), []);
+  useEffect(() => {
+    if (!paidModelAllowed) {
+      setPaidGeminiKey();
+      setGeminiAccess(null);
+    }
+  }, [paidModelAllowed]);
   const [view, setView] = useState<'workspace' | 'guidelines' | 'archive'>('workspace');
   const [archive, setArchive] = useState<Array<{id: string; name: string; text: string; date: string; audioPath?: string; expiresAt?: number; sourceUrl?: string; duration?: number}>>(() => {
     try { return JSON.parse(localStorage.getItem('aces_music_archive_v1') || '[]'); } catch { return []; }
@@ -149,7 +162,33 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [archive]);
   const [serviceReady, setServiceReady] = useState<boolean | null>(null);
-  useEffect(() => { fetch('/api/status').then(r => r.json()).then(data => setServiceReady(data.ready)).catch(() => setServiceReady(false)); }, []);
+  useEffect(() => {
+    let active = true;
+    const loadStatus = () => {
+      fetch('/api/status')
+        .then(r => (r.ok ? r.json() : Promise.reject()))
+        .then(data => {
+          if (!active) return;
+          setServiceReady(Boolean(data.ready));
+          if (data.role === 'admin' || data.role === 'user') setSessionRole(data.role);
+          if (data.paidModel && typeof data.paidModel.allowed === 'boolean') {
+            setPaidModelStatus(data.paidModel);
+          }
+        })
+        .catch(() => {
+          if (active) setServiceReady(false);
+        });
+    };
+    loadStatus();
+    const onFocus = () => loadStatus();
+    window.addEventListener('focus', onFocus);
+    const timer = window.setInterval(loadStatus, 60000);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(timer);
+    };
+  }, []);
   const importedSource = useRef<{path:string;sourceUrl:string;expiresAt?:number} | null>(null);
   const [spotifyLink,setSpotifyLink]=useState('');
   const [importing,setImporting]=useState(false);
@@ -937,9 +976,9 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <Header view={view} onNavigate={setView} />
+      <Header view={view} onNavigate={setView} isAdmin={isAdmin} />
       <div className="page-title"><h1>{view === 'workspace' ? 'Studio' : view === 'archive' ? 'Library' : 'Guidelines'}</h1>{view === 'workspace' && <span className="small muted">{sections.length ? `${sections.length} segments` : 'Music annotation'}</span>}</div>
-      {serviceReady === false && selectedModel !== GEMINI_NEON_MODEL && <p className="service-notice">Select Gemini 4 Neon with a paid key, or ask the project owner to configure keys for the other models.</p>}
+      {serviceReady === false && selectedModel !== GEMINI_NEON_MODEL && <p className="service-notice">{paidModelAllowed ? 'Select Gemini 4 Neon with a paid key, or ask the project owner to configure keys for the other models.' : 'Ask the project owner to configure keys for the analysis models.'}</p>}
       {error && <div role="alert" className="error-notice">{error}</div>}
       {view === "guidelines" && <AnnotationGuidelines onOpenStudio={() => setView("workspace")} />}
       {view === 'archive' && <SectionContainer className="document-view"><p className="eyebrow"></p><h2>Saved annotations</h2><p>Annotations are saved in this browser. Unannotated imports expire after 24 hours. Successful analysis removes the stored audio and keeps the annotation.</p>{archive.length === 0 ? <p className="archive-empty">No saved annotations yet.</p> : archive.map(item => <article className="archive-row" key={item.id}><div><h3>{item.name}</h3><p>{new Date(item.date).toLocaleString()}</p>{item.audioPath && item.text === IMPORTED_TRACK_NOTE && <p>Expires {new Date(item.expiresAt ?? importedAudioExpiresAt(item.date)).toLocaleString()}</p>}</div><div className="archive-actions"><Button disabled={isProcessing||isRefining||isHumanizing||importing} onClick={()=>openSaved(item)}><FileAudio />{item.audioPath?'Open & play':'Open annotation'}</Button>{item.text !== IMPORTED_TRACK_NOTE && <Button onClick={async()=>{try{(await import('./utils/pdfGenerator')).exportSavedPDF(item.name,item.text,item.date);}catch{setError('PDF export failed. Please retry.');}}}><Download/>Export PDF</Button>}{item.audioPath&&<a className="aces-button aces-button--secondary" href={'/api/audio?path='+encodeURIComponent(item.audioPath)} download={item.name}>Download audio</a>}</div></article>)}</SectionContainer>}
@@ -950,7 +989,10 @@ export default function App() {
         <div className="analysis-meter" role="progressbar" aria-label="Current operation" aria-valuenow={/Uploading audio.*%/.test(analysisStage)?Number(analysisStage.match(/(\d+)%/)?.[1]):undefined} aria-valuemin={0} aria-valuemax={100} aria-valuetext={analysisStage}><span className={/Uploading audio.*%/.test(analysisStage)?'determinate':'indeterminate'} style={/Uploading audio.*%/.test(analysisStage)?{width:`${analysisStage.match(/(\d+)%/)?.[1]}%`}:undefined}/></div>
         <small>{elapsedSeconds>90?'Taking longer than usual. Progress and retries appear above.':'You can listen, seek, and loop while the annotation runs.'} Analysis may take several minutes, followed by the automatic wording pass.</small>
       </section>}
+      {view === 'workspace' && isAdmin && <AdminPaidModelControl status={paidModelStatus} onChange={setPaidModelStatus}
+        disabled={isProcessing || isRefining || isHumanizing} />}
       {view === 'workspace' && <PaidGeminiSettings access={geminiAccess} onAccessChange={setGeminiAccess}
+        allowed={paidModelAllowed} serverNeonAvailable={serverNeonAvailable}
         disabled={isProcessing || isRefining || isHumanizing} />}
       {view === 'workspace' && <section className={cn("annotation-mode-picker", manualMode && "annotation-mode-picker--compact")} aria-label="Choose annotation mode">
         <button type="button" aria-pressed={!manualMode} disabled={isProcessing||isRefining||isHumanizing} onClick={()=>setManualMode(false)}><span className="mode-icon">✦</span><strong>Automatic annotation</strong><span>Upload your audio. AI listens and drafts the full annotation.</span><small>{!manualMode?'Selected':'Choose automatic →'}</small></button>
@@ -1026,7 +1068,7 @@ export default function App() {
             <select id="model-select" value={selectedModel} disabled={isProcessing || isRefining || isHumanizing} onChange={e=>{
               if (isModelId(e.target.value)) { setSelectedModel(e.target.value); try { localStorage.setItem('aces_music_model',e.target.value); } catch {} }
             }}>{MODEL_OPTIONS.map(model=><option key={model.id} value={model.id} disabled={model.id === GEMINI_NEON_MODEL && !neonAvailable}>{model.label}{model.id===DEFAULT_MODEL?' (default)':''}</option>)}</select>
-            <p className="field-hint">{selectedModel === GEMINI_NEON_MODEL ? 'Uses your connected Gemini key.' : 'Automatic fallback enabled.'}</p>
+            <p className="field-hint">{selectedModel === GEMINI_NEON_MODEL ? (geminiAccess?.neon ? 'Uses your connected Gemini key.' : 'Uses the studio paid Gemini key.') : 'Automatic fallback enabled.'}</p>
           </div>
           <p className="field-hint">Natural writing is automatic. Each segment uses fresh phrasing based on its musical details.</p>
           <div className="settings-options">

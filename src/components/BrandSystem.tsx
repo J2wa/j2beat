@@ -1,5 +1,5 @@
 import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, forwardRef } from 'react';
-import { AudioLines, BookOpen, FolderOpen, Menu, X, LogOut } from 'lucide-react';
+import { AudioLines, BookOpen, FolderOpen, Menu, X, LogOut, ShieldCheck } from 'lucide-react';
 
 export function Button({
   children,
@@ -49,16 +49,32 @@ const nav = [
   { id: 'archive', label: 'Library', icon: FolderOpen },
 ] as const;
 
-export function Header({ view, onNavigate }: { view: View; onNavigate: (view: View) => void }) {
+export function Header({
+  view,
+  onNavigate,
+  isAdmin = false,
+}: {
+  view: View;
+  onNavigate: (view: View) => void;
+  isAdmin?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <header className="app-header">
-      <Brand
-        onHome={() => {
-          onNavigate('workspace');
-          setOpen(false);
-        }}
-      />
+      <div className="app-header-brand">
+        <Brand
+          onHome={() => {
+            onNavigate('workspace');
+            setOpen(false);
+          }}
+        />
+        {isAdmin && (
+          <span className="admin-badge" title="Signed in with administrator privileges">
+            <ShieldCheck size={13} aria-hidden="true" />
+            Admin
+          </span>
+        )}
+      </div>
       <Button
         className="mobile-menu"
         aria-controls="app-navigation"

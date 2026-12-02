@@ -25,6 +25,7 @@ const LANDING_PILLARS = [
 
 export default function AuthGate() {
   const [user, setUser] = useState<string | null>(null);
+  const [role, setRole] = useState<'admin' | 'user'>('user');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
@@ -38,6 +39,7 @@ export default function AuthGate() {
       if (!r.ok) throw Error('Unable to check your session. Please retry.');
       const data = await r.json();
       setUser(data.user);
+      setRole(data.role === 'admin' ? 'admin' : 'user');
       if (!data.configured) {
         setError('Sign-in is not configured. Ask the owner to set USER_PASSWORD in Vercel and redeploy.');
       }
@@ -55,6 +57,7 @@ export default function AuthGate() {
         const r = await fetch('/api/auth', { method: 'DELETE' });
         if (!r.ok) throw Error();
         setUser(null);
+        setRole('user');
         setPassword('');
         setError('');
       } catch {
@@ -85,6 +88,7 @@ export default function AuthGate() {
       const data = await r.json();
       if (!r.ok) throw Error(data.error || 'Could not sign in.');
       setUser(data.user);
+      setRole(data.role === 'admin' ? 'admin' : 'user');
       setPassword('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not connect. Please retry.');
@@ -110,7 +114,7 @@ export default function AuthGate() {
           </main>
         }
       >
-        <App />
+        <App userRole={role} />
       </Suspense>
     );
   }

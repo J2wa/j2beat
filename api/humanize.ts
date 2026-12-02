@@ -12,7 +12,7 @@ export default async function handler(req: any, res: any) {
   const {text, model = DEFAULT_MODEL, fieldId, instruction} = req.body || {};
   if (typeof text !== 'string' || !text.trim() || text.length > 120000 || !isModelId(model)) return res.status(400).json({error:'Provide a music annotation up to 120,000 characters and a supported model.'});
   if ((fieldId !== undefined && (typeof fieldId !== 'string' || !/^f[0-9]+$/.test(fieldId) || !musicProseFields(text).some(field=>field.id===fieldId))) || (instruction !== undefined && (typeof instruction !== 'string' || instruction.length>2000))) return res.status(400).json({error:'Choose a description and provide revision instructions up to 2,000 characters.'});
-  const access = modelAccess(req, res, model);
+  const access = await modelAccess(req, res, model);
   if (!access) return;
   try {return res.status(200).json({text:await geminiKeyContext.run(access.geminiKey, () => humanizeMusic(text,model,undefined,{fieldId,instruction}))});}
   catch (error) {if (error instanceof AnalysisError) return res.status(error.status).json({error:error.message}); return res.status(502).json({error:'Could not produce a wording edit that passed validation. Your original is unchanged. Retry or choose another model.'});}

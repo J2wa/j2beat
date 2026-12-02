@@ -11,7 +11,7 @@ export default async function handler(req:any,res:any) {
  if(req.method!=='POST'){res.setHeader('Allow','POST');return res.status(405).json({error:'Use POST.'});}
  const {text,model=DEFAULT_MODEL}=req.body||{};
  if(typeof text!=='string'||!text.trim()||text.length>120000||!isModelId(model))return res.status(400).json({error:'Provide an input sheet up to 120,000 characters.'});
- const access = modelAccess(req, res, model);
+ const access = await modelAccess(req, res, model);
  if (!access) return;
  try {
  const result=await geminiKeyContext.run(access.geminiKey, () => generateWithFallback({model,contents:[{parts:[{text}]}],config:{systemInstruction:MANUAL_MODE_PROMPT+'\n'+INPUT_LANGUAGE_RULES}}, {deadline:Date.now()+110000,copyeditOnly:true}));

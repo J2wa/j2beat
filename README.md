@@ -17,13 +17,21 @@ Set server-only GEMINI_API_KEY and/or OPENROUTER_API_KEY plus OPENROUTER_MODEL (
 
 Studio’s **Paid Gemini API key** accepts a key from a billing-enabled Google AI Studio project. The key stays in tab memory until disconnect, refresh, or sign-out. A Google model lookup enables **Gemini 4 Neon (Paid)** in automatic and manual mode when the key can see it. The connected key is used only for Neon, including its listening, research, and writing requests. Other Gemini models use the server key pool. Explicit OpenRouter requests use the server’s OpenRouter credentials. Google enforces billing and quota when the app runs analysis. Neon uses low thinking and a generation attempt can take up to 110 seconds inside the existing four-minute pipeline budget. Research and the final audio review have shorter windows so a slow optional pass cannot crowd out the draft.
 
+### Admin ON/OFF control for Paid Model API
+Set `ADMIN_PASSWORD` (server-only, never `VITE_`) in Vercel → j2beat → Settings → Environment Variables to enable administrator sign-in through the standard login screen. Signing in with `ADMIN_PASSWORD` grants an Admin session with an **Admin** badge and a **Paid model API for regular users** ON/OFF toggle in Studio (persisted globally to the private Vercel Blob store at `config/paid-model-access.json`).
+
+- **Optional studio paid key**: Set `GEMINI_PAID_API_KEY` (server-only) in Vercel to share a studio-hosted paid Gemini key exclusively for **Gemini 4 Neon (Paid)** without mixing it into standard models.
+- **When OFF** (the default whenever `ADMIN_PASSWORD` is configured): regular users cannot use Gemini 4 Neon (Paid) or connect personal paid keys; all `/api/status`, `/api/annotate`, `/api/humanize`, and `/api/manual` paid-model requests from non-admins are rejected with HTTP 403. Administrators retain full access.
+- **When ON**: regular users can run Gemini 4 Neon (Paid) immediately using `GEMINI_PAID_API_KEY` (if configured) or by connecting their own paid Gemini API key in Studio.
+- Set `PAID_MODEL_REGULAR_USERS_DEFAULT=true` if you want regular-user paid model access enabled before the first admin toggle.
+
 All generated and refined outputs receive an evidence-first natural-writing directive, overriding formulaic style instructions while preserving parser field labels. Accuracy cannot be guaranteed by a prompt; human listening review remains necessary.
 
 Large audio files use private direct multipart uploads (up to 100 MB), bypassing the function request body limit. Analysis consumes and deletes uploaded temporary files; interrupted uploads may need manual cleanup. Provider context, audio duration, and runtime limits still apply. Blob store: j2beat-audio. Connect it to the project with Blob credentials if OIDC access is unavailable.
 
 
 ## Shared-password login
-Set `USER_PASSWORD` in Vercel → j2beat → Settings → Environment Variables, for Production and Preview, then redeploy. This matches the variable name used by the video project. Everyone enters their own display name and the same shared password. No signup, database, or verified individual accounts are required. Never use a VITE_ prefix for this secret.
+Set `USER_PASSWORD` (and optionally `ADMIN_PASSWORD` for admin access) in Vercel → j2beat → Settings → Environment Variables, for Production and Preview, then redeploy. This matches the variable name used by the video project. Everyone enters their own display name and their shared password. No signup, database, or verified individual accounts are required. Never use a VITE_ prefix for these secrets.
 
 The app blocks access until configured. Signed, HttpOnly, Secure, SameSite cookies expire after 12 hours. Changing the shared password and redeploying invalidates existing sessions. Analysis, status, and upload-token endpoints require a valid session. Sign out clears the browser cookie. Existing browser-local library remain unchanged and are shared on that browser, not private per-person accounts. Login throttling is best-effort per function instance, not a global distributed rate limit.
 

@@ -15,7 +15,7 @@ export default async function handler(req: any, res: any) {
  if (req.method !== 'POST') { res.setHeader('Allow','POST'); return res.status(405).json({error:'Use POST for analysis.'}); }
  const b = req.body;
  if (b?.model !== undefined && !isModelId(b.model)) return res.status(400).json({error:'Choose a supported analysis model.'});
- const access = modelAccess(req, res, b?.model ?? DEFAULT_MODEL);
+ const access = await modelAccess(req, res, b?.model ?? DEFAULT_MODEL);
  if (!access) return;
  if(b?.audio?.path) {
   const path=b.audio.path;
