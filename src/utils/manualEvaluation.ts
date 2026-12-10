@@ -10,7 +10,7 @@ export const MOODS = ['Warm', 'Calm', 'Bright', 'Tense', 'Reflective', 'Energeti
 
 export const QUESTIONS = [
   { key: 'genreEraScene', tagKey: 'genreEraSceneTags', group: 0, label: 'Genre, Era & Scene', prompt: 'What style of music is it?', hint: 'Name the style and what you hear that supports it. Add the original release era and cultural scene when known.' },
-  { key: 'tempoRhythmGroove', tagKey: 'tempoRhythmGrooveTags', group: 0, label: 'Tempo, Rhythm & Groove', prompt: 'How fast is it, and what is the rhythm like?', hint: 'State the tempo category and approximate BPM when known. Explain the pulse, accents, and groove.' },
+  { key: 'tempoRhythmGroove', tagKey: 'tempoRhythmGrooveTags', group: 0, label: 'Tempo, Rhythm & Groove', prompt: 'How fast is it, and what is the rhythm like?', hint: 'State the tempo category in words and omit numeric BPM. Explain the pulse, accents, and groove.' },
   { key: 'harmonyChordsKey', tagKey: 'harmonyChordsKeyTags', group: 0, label: 'Harmony, Chords & Key', prompt: 'How do the chords feel?', hint: 'Describe how the chords move or feel. Name the key or progression only when verified.' },
   { key: 'instrumentation', tagKey: 'instrumentationTags', group: 0, label: 'Instrumentation', prompt: 'Which parts carry the song?', hint: 'Explain what each tagged part does. Distinguish male-sounding and female-sounding vocal parts when clear.' },
   { key: 'playingStyle', tagKey: 'playingStyleTags', group: 0, label: 'Playing Style', prompt: 'How are the main parts played?', hint: 'Soft fingerpicking, with steady shaker hits.' },

@@ -297,7 +297,7 @@ export function applySingleLintFix(
       if (tempo.tempoRhythmGroove !== globalMetadata.tempoRhythmGroove) {
         Object.assign(globalMetadata, tempo);
         changed = true;
-        summary = `Added tempo to the description using the estimated ${bpm} BPM`;
+        summary = 'Added the estimated tempo category to the description';
       }
     }
   }

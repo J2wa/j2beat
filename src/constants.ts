@@ -106,7 +106,7 @@ Tag the tempo, rhythmic feel, and groove elements.
 
 ### ## 4. Tempo, Rhythm & Groove
 
-State the tempo category directly in the description and include an approximate BPM when supported. Explain the pulse, subdivisions, accents, syncopation, and how bass and percussion relate where audible.
+State the tempo category directly in the description. Omit numeric BPM from the description and tags. Explain the pulse, subdivisions, accents, syncopation, and how bass and percussion relate where audible.
 
 * *Example:* "It's mid-tempo with a straight beat. The bass repeats a short pattern with the kick, and the snare keeps the backbeat."
 
