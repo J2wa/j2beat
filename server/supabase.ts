@@ -36,7 +36,7 @@ export const DEFAULT_PLAYBOOK: SwarmPlaybook = {
     instruments: GEMINI_HYDROGEN_MODEL,
     global: GEMINI_FLASH_LITE_MODEL,
     research: GEMINI_FLASH_LITE_MODEL,
-    orchestrator: GEMINI_NEON_MODEL,
+    orchestrator: GEMINI_HYDROGEN_MODEL,
     critic: GEMINI_HYDROGEN_MODEL,
   },
   diagnosisSummary: 'Baseline Pure-Gemini Swarm Playbook',

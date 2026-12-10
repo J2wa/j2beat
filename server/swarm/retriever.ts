@@ -1,6 +1,6 @@
 import type { GoldExemplar, SwarmPlaybook } from '../../shared/swarmTypes.js';
 import { embedText } from '../embeddings.js';
-import { getActivePlaybook, matchGoldExemplars } from '../supabase.js';
+import { getActivePlaybook, isSupabaseConfigured, matchGoldExemplars } from '../supabase.js';
 
 export interface RetrievedSwarmContext {
   playbook: SwarmPlaybook;
@@ -61,6 +61,10 @@ export async function retrieveSwarmContext(params: {
   apiKey?: string;
 }): Promise<RetrievedSwarmContext> {
   const playbook = await getActivePlaybook();
+  if (!isSupabaseConfigured()) {
+    const promptBlock = formatPlaybookAndExemplars(playbook, []);
+    return { playbook, goldExemplars: [], promptBlock };
+  }
   const embedding = await embedText(params.summaryHint, params.apiKey);
   const goldExemplars = await matchGoldExemplars({
     embedding,

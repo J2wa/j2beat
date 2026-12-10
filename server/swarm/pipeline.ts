@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, type ModelId, type SwarmMode } from '../../shared/models.js';
+import { musicProseFields } from '../../shared/musicHumanizer.js';
+import { humanizeMusicWithMeta } from '../musicHumanizer.js';
 import type { ResearchReport } from '../../shared/research.js';
 import type { AcousticFingerprint, ModelCallCost, SwarmRunMeta } from '../../shared/swarmTypes.js';
 import { geminiApiKeys, geminiKeysForModel } from '../apiKeys.js';
-import { humanizeMusic } from '../musicHumanizer.js';
 import { reportProgress } from '../progress.js';
 import { GeminiAudioFiles, generateWithFallback } from '../providers.js';
-import { researchSong, unavailableResearch } from '../songResearch.js';
+import { researchSong, researchSongWithUsage, unavailableResearch } from '../songResearch.js';
 import { getCachedSongResearch, saveInitialRun, setCachedSongResearch } from '../supabase.js';
 import { emptyTokenUsage, estimateCallCostUsd, sumTokenUsage } from '../tokenPricing.js';
 import { synthesizeWithOrchestrator } from './orchestrator.js';
@@ -43,9 +44,18 @@ export async function runSwarmAnnotation(
   } = {},
 ): Promise<{ text: string; runId: string | null; swarmMeta: SwarmRunMeta }> {
   const generate = deps.generate ?? generateWithFallback;
-  const researchFn = deps.research ?? researchSong;
+  let researchUsage = emptyTokenUsage();
+  let researchModelUsed: string | undefined;
+  const researchFn =
+    deps.research ??
+    (async (req: any, evidence: unknown, dl: number) => {
+      const res = await researchSongWithUsage(req, evidence, dl);
+      researchUsage = res.usage;
+      researchModelUsed = res.modelUsed;
+      return res.report;
+    });
   const duration = params.duration > 0 ? Math.floor(params.duration) : 0;
-  const swarmMode = params.swarmMode ?? 'balanced';
+  const swarmMode = params.swarmMode ?? 'a1';
   const deadline = Date.now() + 240000;
   const audioFiles = new GeminiAudioFiles();
   const audioPart = { inlineData: { data: params.audio.data, mimeType: params.audio.type } };
@@ -113,12 +123,13 @@ export async function runSwarmAnnotation(
           },
           Math.min(deadline - 65000, Date.now() + 25000),
         );
-        modelsUsed.research = researchModel;
+        const actualResearchModel = researchModelUsed || researchModel;
+        modelsUsed.research = actualResearchModel;
         allCalls.push({
           agent: 'song_researcher',
-          model: researchModel,
-          usage: { inputTokens: 2500, cachedInputTokens: 0, outputTokens: 600 },
-          costUsd: estimateCallCostUsd(researchModel, { inputTokens: 2500, outputTokens: 600 }),
+          model: actualResearchModel,
+          usage: researchUsage,
+          costUsd: estimateCallCostUsd(actualResearchModel, researchUsage),
           durationMs: Date.now() - searchStart,
         });
         if (cacheKey && songResearch.status === 'grounded') {
@@ -148,8 +159,12 @@ export async function runSwarmAnnotation(
       apiKey: retrievedKey,
     });
 
-    // 4. Neon Orchestrator & JSON Synthesizer.
-    reportProgress('Orchestrating annotation with Gemini 4 Neon');
+    // 4. Hydrogen / Flash-Lite Orchestrator & JSON Synthesizer.
+    reportProgress(
+      swarmMode === 'a2'
+        ? 'Orchestrating annotation with Gemini 3.5 Flash-Lite'
+        : 'Orchestrating annotation with Gemini 4 Hydrogen',
+    );
     const orch = await synthesizeWithOrchestrator(
       {
         bundle,
@@ -160,6 +175,7 @@ export async function runSwarmAnnotation(
         guidanceText: params.creativeGuidance,
         songHint: params.songHint,
         isSimplified: params.isSimplified,
+        swarmMode,
         requestedModel: params.requestedModel,
         deadline: deadline - 25000,
       },
@@ -197,25 +213,44 @@ export async function runSwarmAnnotation(
       (critic.lintReport.stats.sectionCount >= 4 && critic.lintReport.stats.sentenceLengthStdDev < 2.0);
 
     if (needsStylePolish && Date.now() + 10000 < deadline) {
+      const proseFields = musicProseFields(finalText);
+      const flaggedIds = new Set<string>();
+      for (const issue of critic.lintReport.issues) {
+        if (typeof issue.segmentIndex === 'number') {
+          const prefix = `Section ${issue.segmentIndex + 1}:`;
+          const match = proseFields.find(field => field.label.startsWith(prefix));
+          if (match) flaggedIds.add(match.id);
+        } else {
+          const match = proseFields.find(field => field.label === issue.field);
+          if (match) flaggedIds.add(match.id);
+        }
+      }
+      const fieldIds = flaggedIds.size > 0 ? [...flaggedIds] : undefined;
       reportProgress('Humanizing wording');
       const humStart = Date.now();
       try {
-        const humModel = geminiApiKeys().length > 0 ? GEMINI_HYDROGEN_MODEL : orch.modelUsed as ModelId;
-        const polished = await humanizeMusic(finalText, humModel, generateWithSharedFiles, {
-          extraSystemRules: retrieved.promptBlock,
-        });
-        if (polished && polished !== finalText) {
-          finalText = polished;
-          humanizedAutomatically = true;
+        const humResult = proseFields.length
+          ? await humanizeMusicWithMeta(finalText, GEMINI_FLASH_LITE_MODEL, generateWithSharedFiles, {
+              fieldIds,
+              extraSystemRules: retrieved.promptBlock,
+            })
+          : null;
+        if (humResult) {
+          if (humResult.text && humResult.text !== finalText) {
+            finalText = humResult.text;
+            humanizedAutomatically = true;
+          }
+          const humModel = (humResult.modelUsed || GEMINI_FLASH_LITE_MODEL) as ModelId;
+          const humUsage = humResult.usage ?? emptyTokenUsage();
+          allCalls.push({
+            agent: 'conditional_humanizer',
+            model: humModel,
+            usage: humUsage,
+            costUsd: estimateCallCostUsd(humModel, humUsage),
+            durationMs: Date.now() - humStart,
+          });
+          modelsUsed.humanizer = humModel;
         }
-        allCalls.push({
-          agent: 'conditional_humanizer',
-          model: humModel,
-          usage: emptyTokenUsage(),
-          costUsd: 0.006,
-          durationMs: Date.now() - humStart,
-        });
-        modelsUsed.humanizer = humModel;
       } catch {
         /* Preserve validated critic output when optional humanizer fails. */
       }

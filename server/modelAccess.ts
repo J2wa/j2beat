@@ -1,11 +1,6 @@
 import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
 import { GEMINI_NEON_MODEL, NEMOTRON_MODEL, type ModelId } from '../shared/models.js';
 import { geminiApiKeys, paidGeminiApiKey } from './apiKeys.js';
-import { session } from './auth.js';
-import { getPaidModelPolicy } from './paidModelPolicy.js';
-
-export const PAID_MODEL_DISABLED_MESSAGE =
-  'Paid model API is currently turned off for regular users by an administrator.';
 
 export async function modelAccess(
   req: any,
@@ -22,15 +17,6 @@ export async function modelAccess(
   }
 
   if (model === GEMINI_NEON_MODEL) {
-    const isAdmin = session(req)?.role === 'admin';
-    if (!isAdmin) {
-      const policy = await getPaidModelPolicy();
-      if (!policy.enabled) {
-        res.status(403).json({ error: PAID_MODEL_DISABLED_MESSAGE });
-        return;
-      }
-    }
-
     const key = req.headers?.[GEMINI_KEY_HEADER];
     if (key !== undefined) {
       if (isGeminiKey(key)) return { geminiKey: key };

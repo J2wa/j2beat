@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Lock } from 'lucide-react';
 import { checkPaidGeminiKey, setPaidGeminiKey } from '../services/paidGemini';
 import { Button } from './BrandSystem';
 
@@ -9,13 +8,11 @@ export function PaidGeminiSettings({
   access,
   onAccessChange,
   disabled,
-  allowed = true,
   serverNeonAvailable = false,
 }: {
   access: Access;
   onAccessChange: (access: Access) => void;
   disabled: boolean;
-  allowed?: boolean;
   serverNeonAvailable?: boolean;
 }) {
   const [error, setError] = useState('');
@@ -26,17 +23,10 @@ export function PaidGeminiSettings({
   analysisBusy.current = disabled;
   useEffect(() => () => pending.current?.abort(), []);
 
-  useEffect(() => {
-    if (!allowed) {
-      pending.current?.abort();
-      setError('');
-    }
-  }, [allowed]);
-
   async function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const key = input.current?.value.trim();
-    if (!allowed || !key || disabled || pending.current) return;
+    if (!key || disabled || pending.current) return;
     const request = new AbortController();
     pending.current = request;
     setChecking(true);
@@ -58,23 +48,11 @@ export function PaidGeminiSettings({
     }
   }
 
-  if (!allowed) {
-    return (
-      <div className="paid-gemini paid-gemini--disabled" role="status">
-        <span className="paid-gemini-disabled-title">
-          <Lock size={14} aria-hidden="true" />
-          Paid model API (Gemini 4 Neon) · Disabled by administrator
-        </span>
-        <p>Standard models remain available in Analysis settings. Contact an administrator to turn on paid model access.</p>
-      </div>
-    );
-  }
-
   const summaryStatus = access
     ? ' · Personal Neon key connected'
     : serverNeonAvailable
       ? ' · Neon enabled via studio key'
-      : ' · Neon only';
+      : ' · Neon / B1 only';
 
   return (
     <details className="paid-gemini">
@@ -96,7 +74,7 @@ export function PaidGeminiSettings({
         <form className="paid-gemini-content" onSubmit={connect}>
           {serverNeonAvailable && (
             <p role="status" className="paid-gemini-studio-active">
-              Gemini 4 Neon (Paid) is ready in the model selector using the studio paid API key. You can optionally connect a personal key below to override it for this tab.
+              Gemini 4 Neon (Paid) and B1 (Neon Listener) are ready using the studio paid API key. You can optionally connect a personal key below to override it for this tab.
             </p>
           )}
           <label htmlFor="paid-gemini-key">{serverNeonAvailable ? 'Personal Gemini API key (optional)' : 'Gemini API key'}</label>
@@ -116,7 +94,7 @@ export function PaidGeminiSettings({
             </Button>
           </div>
           <p>
-            Use a key from a billing-enabled Google AI Studio project. Only Gemini 4 Neon uses this key and its billing. The key clears when you refresh or sign out.
+            Use a key from a billing-enabled Google AI Studio project. Used only by Gemini 4 Neon and B1 (Neon Listener Only). The key clears when you refresh or sign out.
           </p>
           {error && (
             <p role="alert" className="paid-gemini-error">

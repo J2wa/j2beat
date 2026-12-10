@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { GEMINI_KEY_HEADER } from '../shared/geminiKey.ts';
-import { DEFAULT_MODEL, GEMINI_NEON_MODEL, NEMOTRON_MODEL } from '../shared/models.ts';
+import { DEFAULT_MODEL, DEFAULT_SWARM_MODE, GEMINI_NEON_MODEL, NEMOTRON_MODEL } from '../shared/models.ts';
 import { authenticatePassword, session, sessionCookie } from '../server/auth.ts';
 import { geminiApiKeys, paidGeminiApiKey } from '../server/apiKeys.ts';
 import { modelAccess } from '../server/modelAccess.ts';
@@ -11,7 +11,7 @@ import {
   checkPaidGeminiKey,
   paidGeminiHeaders,
   setPaidGeminiKey,
-  updateRegularUsersPaidModel,
+  updateSwarmMode,
 } from '../src/services/paidGemini.ts';
 
 const key = 'test-personal-key-12345';
@@ -107,6 +107,7 @@ listStatus = 0;
 
 setPaidGeminiKey(key);
 assert.deepEqual(paidGeminiHeaders(GEMINI_NEON_MODEL), { [GEMINI_KEY_HEADER]: key });
+assert.deepEqual(paidGeminiHeaders(DEFAULT_MODEL, true), { [GEMINI_KEY_HEADER]: key });
 assert.deepEqual(paidGeminiHeaders(NEMOTRON_MODEL), {});
 assert.deepEqual(paidGeminiHeaders(DEFAULT_MODEL), {});
 
@@ -119,7 +120,7 @@ assert.equal(missingKey.code, 403);
 setPaidGeminiKey();
 assert.deepEqual(paidGeminiHeaders(GEMINI_NEON_MODEL), {});
 
-// 2. Admin role auth, ON/OFF toggle for regular users, and isolated studio GEMINI_PAID_API_KEY
+// 2. Admin role auth, studio GEMINI_PAID_API_KEY isolation, and A1/A2/B1/Legacy policy
 process.env.ADMIN_PASSWORD = 'super-secret-admin-pass';
 process.env.GEMINI_PAID_API_KEY = serverPaidKey;
 resetPaidModelPolicyForTests();
@@ -135,61 +136,63 @@ const adminCookie = sessionCookie('StudioAdmin', undefined, 'admin').split(';')[
 assert.equal(session({ headers: { cookie: regularCookie } })?.role, 'user');
 assert.equal(session({ headers: { cookie: adminCookie } })?.role, 'admin');
 
-// Default when ADMIN_PASSWORD is configured: OFF for regular users
-const regularGetOff = reply();
-await status({ method: 'GET', headers: { host: 'localhost', cookie: regularCookie } }, regularGetOff);
-assert.equal(regularGetOff.code, 200);
-assert.equal(regularGetOff.data.role, 'user');
-assert.equal(regularGetOff.data.paidModel.regularUsersEnabled, false);
-assert.equal(regularGetOff.data.paidModel.allowed, false);
-assert.equal(regularGetOff.data.paidModel.serverNeonAvailable, false);
+// Regular users see studio Neon availability and default A1 mode (no ON/OFF gate)
+const regularGet = reply();
+await status({ method: 'GET', headers: { host: 'localhost', cookie: regularCookie } }, regularGet);
+assert.equal(regularGet.code, 200);
+assert.equal(regularGet.data.role, 'user');
+assert.equal(regularGet.data.paidModel.serverKeyConfigured, true);
+assert.equal(regularGet.data.paidModel.serverNeonAvailable, true);
+assert.equal(regularGet.data.paidModel.swarmMode, DEFAULT_SWARM_MODE);
+assert.equal('regularUsersEnabled' in regularGet.data.paidModel, false);
+assert.equal('allowed' in regularGet.data.paidModel, false);
 
-// Regular user cannot use Neon (neither server key nor personal key) when OFF
-const blockedServerKey = reply();
-assert.equal(
-  await modelAccess({ headers: { host: 'localhost', cookie: regularCookie } }, blockedServerKey, GEMINI_NEON_MODEL),
-  undefined,
+// Regular users can always use Neon with studio key or override with a personal key
+assert.deepEqual(
+  await modelAccess({ headers: { host: 'localhost', cookie: regularCookie } }, reply(), GEMINI_NEON_MODEL),
+  { geminiKey: serverPaidKey },
 );
-assert.equal(blockedServerKey.code, 403);
-
-const blockedPersonalKey = reply();
-assert.equal(
+assert.deepEqual(
   await modelAccess(
     { headers: { host: 'localhost', cookie: regularCookie, [GEMINI_KEY_HEADER]: key } },
-    blockedPersonalKey,
+    reply(),
     GEMINI_NEON_MODEL,
   ),
-  undefined,
+  { geminiKey: key },
 );
-assert.equal(blockedPersonalKey.code, 403);
 
-// Regular user cannot check a personal paid key on POST /api/status when OFF
-const blockedPost = reply();
+// Regular users can verify a personal paid key on POST /api/status
+const userKeyCheck = reply();
 await status(
   { method: 'POST', headers: { host: 'localhost', cookie: regularCookie, [GEMINI_KEY_HEADER]: key } },
-  blockedPost,
+  userKeyCheck,
 );
-assert.equal(blockedPost.code, 403);
+assert.equal(userKeyCheck.code, 200);
+assert.deepEqual(userKeyCheck.data, { neon: true });
 
-// Regular user cannot toggle the admin setting
-const forbiddenToggle = reply();
+// Without studio paid key OR personal key, Neon access returns 403
+delete process.env.GEMINI_PAID_API_KEY;
+const missingStudioAndPersonal = reply();
+assert.equal(
+  await modelAccess({ headers: { host: 'localhost', cookie: regularCookie } }, missingStudioAndPersonal, GEMINI_NEON_MODEL),
+  undefined,
+);
+assert.equal(missingStudioAndPersonal.code, 403);
+process.env.GEMINI_PAID_API_KEY = serverPaidKey;
+
+// Regular user cannot update the default swarm mode
+const forbiddenSwarmChange = reply();
 await status(
   {
     method: 'PUT',
     headers: { host: 'localhost', cookie: regularCookie },
-    body: { regularUsersEnabled: true },
+    body: { swarmMode: 'b1' },
   },
-  forbiddenToggle,
+  forbiddenSwarmChange,
 );
-assert.equal(forbiddenToggle.code, 403);
+assert.equal(forbiddenSwarmChange.code, 403);
 
-// Admin can ALWAYS use Neon with the studio paid key even while OFF for regular users
-assert.deepEqual(
-  await modelAccess({ headers: { host: 'localhost', cookie: adminCookie } }, reply(), GEMINI_NEON_MODEL),
-  { geminiKey: serverPaidKey },
-);
-
-// Admin toggles Paid Model API ON for regular users via PUT /api/status
+// Admin switches swarm mode between A1, A2, B1, and Legacy via PUT /api/status
 globalThis.fetch = async (input, options) => {
   assert.equal(input, '/api/status');
   const result = reply();
@@ -204,43 +207,32 @@ globalThis.fetch = async (input, options) => {
   return Response.json(result.data, { status: result.code });
 };
 
-const turnedOn = await updateRegularUsersPaidModel(true);
-assert.equal(turnedOn.regularUsersEnabled, true);
-assert.equal(turnedOn.serverKeyConfigured, true);
-assert.equal(turnedOn.serverNeonAvailable, true);
-assert.equal(turnedOn.updatedBy, 'StudioAdmin');
+for (const nextMode of ['a2', 'b1', 'legacy', 'a1'] as const) {
+  const updated = await updateSwarmMode(nextMode);
+  assert.equal(updated.swarmMode, nextMode);
+  assert.equal(updated.serverKeyConfigured, true);
+  assert.equal(updated.serverNeonAvailable, true);
+  assert.equal(updated.updatedBy, 'StudioAdmin');
+}
 
-// Regular user now sees Neon enabled via studio key and can use it automatically
-const regularGetOn = reply();
-await status({ method: 'GET', headers: { host: 'localhost', cookie: regularCookie } }, regularGetOn);
-assert.equal(regularGetOn.data.paidModel.regularUsersEnabled, true);
-assert.equal(regularGetOn.data.paidModel.allowed, true);
-assert.equal(regularGetOn.data.paidModel.serverNeonAvailable, true);
+// Legacy aliases normalize cleanly ('balanced' -> 'a1', 'budget' -> 'a2'), invalid rejects with 400
+for (const [alias, expected] of [['balanced', 'a1'], ['budget', 'a2']] as const) {
+  const aliasReply = reply();
+  await status(
+    { method: 'PUT', headers: { host: 'localhost', cookie: adminCookie }, body: { swarmMode: alias } },
+    aliasReply,
+  );
+  assert.equal(aliasReply.code, 200);
+  assert.equal(aliasReply.data.paidModel.swarmMode, expected);
+}
 
-assert.deepEqual(
-  await modelAccess({ headers: { host: 'localhost', cookie: regularCookie } }, reply(), GEMINI_NEON_MODEL),
-  { geminiKey: serverPaidKey },
+const invalidModeReply = reply();
+await status(
+  { method: 'PUT', headers: { host: 'localhost', cookie: adminCookie }, body: { swarmMode: 'invalid' } },
+  invalidModeReply,
 );
-// Personal key override still works when ON
-assert.deepEqual(
-  await modelAccess(
-    { headers: { host: 'localhost', cookie: regularCookie, [GEMINI_KEY_HEADER]: key } },
-    reply(),
-    GEMINI_NEON_MODEL,
-  ),
-  { geminiKey: key },
-);
-
-// Admin toggles Paid Model API back OFF -> regular user immediately blocked again
-const turnedOff = await updateRegularUsersPaidModel(false);
-assert.equal(turnedOff.regularUsersEnabled, false);
-const reBlocked = reply();
-assert.equal(
-  await modelAccess({ headers: { host: 'localhost', cookie: regularCookie } }, reBlocked, GEMINI_NEON_MODEL),
-  undefined,
-);
-assert.equal(reBlocked.code, 403);
+assert.equal(invalidModeReply.code, 400);
 
 console.log(
-  'Passed key validation, Neon capability lookup, admin ON/OFF paid model toggle, studio paid key isolation, and credential clearing.',
+  'Passed key validation, Neon capability lookup, open Neon access, studio key isolation, and admin A1/A2/B1/Legacy swarm policy checks.',
 );

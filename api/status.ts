@@ -1,24 +1,20 @@
 import { GoogleGenAI } from '@google/genai';
 import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
-import { GEMINI_NEON_MODEL, isSwarmMode, type SwarmMode } from '../shared/models.js';
+import { GEMINI_NEON_MODEL, normalizeSwarmMode, type SwarmMode } from '../shared/models.js';
 import { geminiApiKeys, paidGeminiApiKey } from '../server/apiKeys.js';
 import { requireAdmin, requireSession, session } from '../server/auth.js';
-import { PAID_MODEL_DISABLED_MESSAGE } from '../server/modelAccess.js';
 import { getPaidModelPolicy, setPaidModelPolicy } from '../server/paidModelPolicy.js';
 import { isSupabaseConfigured } from '../server/supabase.js';
 
 function buildPaidModelStatus(
   isAdmin: boolean,
-  policy: { enabled: boolean; swarmMode?: SwarmMode; updatedAt?: string; updatedBy?: string },
+  policy: { swarmMode: SwarmMode; updatedAt?: string; updatedBy?: string },
 ) {
   const serverKeyConfigured = Boolean(paidGeminiApiKey());
-  const allowed = isAdmin || policy.enabled;
   return {
-    regularUsersEnabled: policy.enabled,
-    allowed,
     serverKeyConfigured,
-    serverNeonAvailable: allowed && serverKeyConfigured,
-    swarmMode: policy.swarmMode ?? 'balanced',
+    serverNeonAvailable: serverKeyConfigured,
+    swarmMode: policy.swarmMode,
     ...(isAdmin
       ? {
           updatedAt: policy.updatedAt ?? null,
@@ -51,22 +47,13 @@ export default async function handler(req: any, res: any) {
   if (req.method === 'PUT' || req.method === 'PATCH') {
     const admin = requireAdmin(req, res);
     if (!admin) return;
-    const current = await getPaidModelPolicy();
-    const hasEnabled = req.body?.regularUsersEnabled !== undefined;
-    const hasSwarmMode = req.body?.swarmMode !== undefined;
-    if (!hasEnabled && !hasSwarmMode) {
-      return res.status(400).json({ error: 'Provide regularUsersEnabled or swarmMode.' });
-    }
-    if (hasEnabled && typeof req.body.regularUsersEnabled !== 'boolean') {
-      return res.status(400).json({ error: 'Provide regularUsersEnabled as a boolean.' });
-    }
-    if (hasSwarmMode && !isSwarmMode(req.body.swarmMode)) {
-      return res.status(400).json({ error: 'Provide swarmMode as balanced, budget, or legacy.' });
+    const nextMode = normalizeSwarmMode(req.body?.swarmMode);
+    if (!nextMode) {
+      return res.status(400).json({ error: 'Provide swarmMode as a1, a2, b1, or legacy.' });
     }
     try {
       const updated = await setPaidModelPolicy({
-        enabled: hasEnabled ? req.body.regularUsersEnabled : current.enabled,
-        swarmMode: hasSwarmMode ? req.body.swarmMode : current.swarmMode,
+        swarmMode: nextMode,
         updatedBy: admin.name,
       });
       return res.status(200).json({
@@ -74,7 +61,7 @@ export default async function handler(req: any, res: any) {
       });
     } catch {
       return res.status(503).json({
-        error: 'Could not save the paid model setting. Check Vercel Blob storage configuration and retry.',
+        error: 'Could not save the swarm mode setting. Check Vercel Blob storage configuration and retry.',
       });
     }
   }
@@ -82,14 +69,6 @@ export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'GET, POST, PUT, PATCH');
     return res.status(405).json({ error: 'Use GET, POST, PUT, or PATCH.' });
-  }
-
-  const isAdmin = session(req)?.role === 'admin';
-  if (!isAdmin) {
-    const policy = await getPaidModelPolicy();
-    if (!policy.enabled) {
-      return res.status(403).json({ error: PAID_MODEL_DISABLED_MESSAGE });
-    }
   }
 
   const apiKey = req.headers[GEMINI_KEY_HEADER];

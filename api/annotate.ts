@@ -5,7 +5,7 @@ import { modelAccess } from '../server/modelAccess.js';
 import { getPaidModelPolicy } from '../server/paidModelPolicy.js';
 import { progressContext } from '../server/progress.js';
 import { AnalysisError } from '../server/providers.js';
-import { DEFAULT_MODEL, GEMINI_NEON_MODEL, isModelId, isSwarmMode, type ModelId } from '../shared/models.js';
+import { DEFAULT_MODEL, DEFAULT_SWARM_MODE, GEMINI_NEON_MODEL, isModelId, normalizeSwarmMode, type ModelId, type SwarmMode } from '../shared/models.js';
 import { requireSession, session } from '../server/auth.js';
 import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
 import { get, del } from '@vercel/blob';
@@ -21,16 +21,26 @@ export default async function handler(req: any, res: any) {
  const requestedModel: ModelId = b?.model ?? DEFAULT_MODEL;
  const isSwarmAction = b?.action === 'swarm-annotate';
  let access: { geminiKey?: string } | undefined;
- if (isSwarmAction && requestedModel !== GEMINI_NEON_MODEL) {
+ let resolvedSwarmMode: SwarmMode = DEFAULT_SWARM_MODE;
+ if (isSwarmAction) {
   const policy = await getPaidModelPolicy();
-  const isAdmin = session(req)?.role === 'admin';
-  const allowed = isAdmin || policy.enabled;
-  const headerKey = req.headers?.[GEMINI_KEY_HEADER];
-  const paidKey = allowed ? (isGeminiKey(headerKey) ? headerKey : paidGeminiApiKey()) : undefined;
-  if (!geminiApiKeys().length && !paidKey && !process.env.OPENROUTER_API_KEY) {
-   return res.status(503).json({ error: 'Ask the project owner to configure a Gemini or OpenRouter key for this model.' });
+  resolvedSwarmMode = normalizeSwarmMode(b?.swarmMode) ?? policy.swarmMode ?? DEFAULT_SWARM_MODE;
+  if (resolvedSwarmMode === 'legacy') {
+   access = await modelAccess(req, res, requestedModel);
+   if (!access) return;
+  } else {
+   const headerKey = req.headers?.[GEMINI_KEY_HEADER];
+   const paidKey = isGeminiKey(headerKey) ? headerKey : paidGeminiApiKey();
+   if (resolvedSwarmMode === 'b1' && !paidKey) {
+    return res.status(403).json({
+     error: 'B1 · Neon Listener Only requires a configured studio paid Gemini key or a connected personal Neon key.',
+    });
+   }
+   if (!geminiApiKeys().length && !paidKey && !process.env.OPENROUTER_API_KEY) {
+    return res.status(503).json({ error: 'Ask the project owner to configure a Gemini or OpenRouter key for this model.' });
+   }
+   access = { geminiKey: paidKey };
   }
-  access = { geminiKey: paidKey };
  } else {
   access = await modelAccess(req, res, requestedModel);
   if (!access) return;
@@ -65,14 +75,12 @@ export default async function handler(req: any, res: any) {
      case 'suggest-global': return { text: await suggestGlobalMusic(b.audio,b.audioDuration,requestedModel) };
      case 'refine': return { text: await refineAnnotation(b.audio,b.previousResult,b.feedback,...args.slice(1) as [boolean,boolean,string,number,ModelId,string]) };
      case 'swarm-annotate': {
-      const policy = await getPaidModelPolicy();
-      const mode = isSwarmMode(b.swarmMode) ? b.swarmMode : (policy.swarmMode ?? 'balanced');
-      if (mode === 'legacy') return { text: await annotateAudio(...args) };
+      if (resolvedSwarmMode === 'legacy') return { text: await annotateAudio(...args) };
       const currentUser = session(req)?.name ?? null;
       return runSwarmAnnotation({
        audio: b.audio,
        duration: b.audioDuration,
-       swarmMode: mode,
+       swarmMode: resolvedSwarmMode,
        requestedModel,
        isSimplified: !!b.isSimplified,
        creativeGuidance: b.creativeGuidance || '',

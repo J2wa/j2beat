@@ -132,7 +132,7 @@ export async function annotateAudioSwarm(params: {
   return runSwarmAnnotation({
     audio: params.audioFile,
     duration: params.audioDuration ?? 0,
-    swarmMode: params.swarmMode ?? 'balanced',
+    swarmMode: params.swarmMode ?? 'a1',
     requestedModel: params.model ?? DEFAULT_MODEL,
     isSimplified: Boolean(params.isSimplified),
     creativeGuidance: params.creativeGuidance || '',

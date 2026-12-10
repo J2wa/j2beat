@@ -1,9 +1,9 @@
 import { SECTION_NAMING_RULES } from '../../shared/annotationSections.js';
 import { LYRICS_UNAVAILABLE, LYRICAL_EVOCATION_RULE } from '../../shared/goldenAnnotation.js';
 import { displayTimestamp } from '../../shared/manualSegments.js';
-import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, type ModelId, type SwarmMode } from '../../shared/models.js';
+import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type ModelId, type SwarmMode } from '../../shared/models.js';
 import type { AcousticFingerprint, ModelCallCost } from '../../shared/swarmTypes.js';
-import { geminiApiKeys, geminiKeyContext, paidGeminiApiKey } from '../apiKeys.js';
+import { geminiApiKeys, geminiKeyContext, geminiKeysForModel, paidGeminiApiKey } from '../apiKeys.js';
 import { cleanEvidence, coverageIssues } from '../musicPipeline.js';
 import { reportProgress } from '../progress.js';
 import { AnalysisError, GeminiAudioFiles, generateWithFallback } from '../providers.js';
@@ -64,6 +64,9 @@ export interface SwarmListeningBundle {
   calls: ModelCallCost[];
   modelsUsed: Record<string, string>;
 }
+
+const SHARED_AUDIO_CACHE_SYSTEM = `You are a music annotation listening specialist. Listen closely to the supplied audio from start to finish and return ONLY valid JSON grounded in audible evidence. Never infer instruments, recording era, or vocal gender from genre stereotypes.
+${SECTION_NAMING_RULES}`;
 
 const STRUCTURE_PROMPT = `You are the Structure & Timing Listener in a music annotation team.
 Listen to the full recording from 0 seconds to the exact supplied duration and return ONLY valid JSON:
@@ -185,13 +188,16 @@ export async function runListeningSwarm(
 
   const trackHint = `Track duration: ${duration > 0 ? `${Math.floor(duration)} seconds (${displayTimestamp(duration)})` : 'unknown'}. Filename clue (unverified): ${JSON.stringify(songHint || '')}.${guidanceText ? `\nUser listening guidance (hypotheses to verify):\n${guidanceText}` : ''}`;
 
-  if (swarmMode === 'budget') {
-    reportProgress('Listening with Gemini 4 Hydrogen specialist');
-    const runBudgetCall = async (extraPrompt = '') => {
+  if (swarmMode === 'b1') {
+    const hasNeon = geminiKeysForModel(GEMINI_NEON_MODEL).length > 0;
+    const combinedModel: ModelId = hasNeon ? GEMINI_NEON_MODEL : structureModel;
+    const agentName = hasNeon ? 'neon_combined_listener' : 'combined_listener';
+    reportProgress(hasNeon ? 'Listening with Gemini 4 Neon specialist' : 'Listening with Gemini 4 Hydrogen specialist');
+    const runCombinedCall = async (extraPrompt = '') => {
       const started = Date.now();
       const res = await generate(
         {
-          model: structureModel,
+          model: combinedModel,
           contents: [
             {
               parts: [
@@ -203,23 +209,23 @@ export async function runListeningSwarm(
           config: { systemInstruction: BUDGET_COMBINED_PROMPT, responseMimeType: 'application/json' },
         },
         {
-          deadline: Math.min(deadline, Date.now() + 65000),
-          maxAttempts: 2,
+          deadline: Math.min(deadline, Date.now() + 95000),
+          maxAttempts: hasNeon ? 1 : 2,
           audioFiles,
           thinkingLevel: 'LOW',
-          fallbackKeys,
+          fallbackKeys: hasNeon ? undefined : fallbackKeys,
         },
       );
-      const modelUsed = res.modelUsed || structureModel;
+      const modelUsed = res.modelUsed || combinedModel;
       const usage = res.usage ?? emptyTokenUsage();
-      calls.push({ agent: 'combined_listener', model: modelUsed, usage, costUsd: estimateCallCostUsd(modelUsed, usage), durationMs: Date.now() - started });
+      calls.push({ agent: agentName, model: modelUsed, usage, costUsd: estimateCallCostUsd(modelUsed, usage), durationMs: Date.now() - started });
       modelsUsed.structure = modelUsed;
       modelsUsed.instruments = modelUsed;
       modelsUsed.global = modelUsed;
       return parseJsonSafe(res.text);
     };
 
-    let parsed = await runBudgetCall();
+    let parsed = await runCombinedCall();
     let cleaned = cleanEvidence(
       JSON.stringify({
         overview: parsed.overview || 'Track analysis',
@@ -237,7 +243,7 @@ export async function runListeningSwarm(
     const missing = coverageIssues(cleaned.sections, duration);
     if (missing.length && Date.now() + 20000 < deadline) {
       reportProgress('Rechecking full-track coverage');
-      parsed = await runBudgetCall(`\nYour previous timeline had coverage errors (${missing.join('; ')}). Cover 0 to ${Math.floor(duration)}s completely with every interval <= 60s.`);
+      parsed = await runCombinedCall(`\nYour previous timeline had coverage errors (${missing.join('; ')}). Cover 0 to ${Math.floor(duration)}s completely with every interval <= 60s.`);
       cleaned = cleanEvidence(
         JSON.stringify({
           overview: parsed.overview || 'Track analysis',
@@ -299,8 +305,8 @@ export async function runListeningSwarm(
     };
   }
 
-  // BALANCED MODE: 3 parallel focused listeners sharing one uploaded Gemini file.
-  reportProgress('Listening with 3 specialist agents');
+  // A1/A2 MODE: parallel focused listeners sharing one uploaded Gemini file & context cache.
+  reportProgress('Listening with parallel Hydrogen specialists');
 
   const runStructure = async (): Promise<SwarmListeningBundle['structure']> => {
     const attemptPass = async (repairNote = '') => {
@@ -317,6 +323,7 @@ export async function runListeningSwarm(
           audioFiles,
           thinkingLevel: 'LOW',
           fallbackKeys,
+          cacheSharedSystem: SHARED_AUDIO_CACHE_SYSTEM,
         },
       );
       const modelUsed = res.modelUsed || structureModel;
@@ -399,6 +406,7 @@ export async function runListeningSwarm(
         audioFiles,
         thinkingLevel: 'LOW',
         fallbackKeys,
+        cacheSharedSystem: SHARED_AUDIO_CACHE_SYSTEM,
       },
     );
     const modelUsed = res.modelUsed || instrumentsModel;

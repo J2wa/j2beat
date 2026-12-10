@@ -34,6 +34,7 @@ type UploadedAudio = {uri: string; mimeType: string};
 // listening pass, and an uploaded URI is only used with its original API key.
 export class GeminiAudioFiles {
  private readonly ready = new Map<string, Map<InlineAudio, UploadedAudio>>();
+ private readonly caches = new Map<string, Promise<string | null>>();
  // Prefer a key that already holds this run's audio to avoid uploading it again.
  preferUploadedKeys(keys: string[]) {
   return [...keys.filter(key => this.ready.has(key)), ...keys.filter(key => !this.ready.has(key))];
@@ -54,8 +55,47 @@ export class GeminiAudioFiles {
   this.cleanup.push(() => ai.files.delete({name, config:{httpOptions:{timeout:2000}}}));
  }
 
+ getOrCreateCache(params: {
+  ai: GoogleGenAI;
+  apiKey: string;
+  model: string;
+  audio: InlineAudio;
+  mediaPart: any;
+  sharedSystem: string;
+  deadline: number;
+ }): Promise<string | null> {
+  if (typeof (params.ai as any)?.caches?.create !== 'function' || Date.now() + 8000 >= params.deadline) {
+   return Promise.resolve(null);
+  }
+  const cacheKey = `${params.apiKey}::${params.model}::${params.sharedSystem.length}::${params.audio.mimeType}::${params.audio.data.length}::${params.audio.data.slice(0, 24)}`;
+  const existing = this.caches.get(cacheKey);
+  if (existing) return existing;
+  const promise = (async (): Promise<string | null> => {
+   try {
+    const created = await params.ai.caches.create({
+     model: params.model,
+     config: {
+      ttl: '300s',
+      systemInstruction: params.sharedSystem,
+      contents: [{ role: 'user', parts: [params.mediaPart] }],
+      httpOptions: { timeout: Math.max(1, Math.min(20000, params.deadline - Date.now())) },
+     },
+    });
+    if (!created?.name) return null;
+    const cacheName = created.name;
+    this.cleanup.push(() => params.ai.caches.delete({ name: cacheName, config: { httpOptions: { timeout: 2000 } } }));
+    return cacheName;
+   } catch {
+    return null;
+   }
+  })();
+  this.caches.set(cacheKey, promise);
+  return promise;
+ }
+
  async dispose() {
   this.ready.clear();
+  this.caches.clear();
   await Promise.allSettled(this.cleanup.splice(0).map(async remove => remove()));
  }
 }
@@ -68,6 +108,7 @@ interface GenerationOptions {
  audioFiles?: GeminiAudioFiles;
  thinkingLevel?: 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
  fallbackKeys?: string[];
+ cacheSharedSystem?: string;
 }
 
 export interface ProviderUsage {
@@ -137,6 +178,7 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
       }),
     }));
     const useFilesApi = requestBytes > 18_000_000;
+    let firstAudio: { original: InlineAudio; mediaPart: any } | undefined;
     for (const content of contents) {
       for (let index = 0; index < content.parts.length; index++) {
         const audio: InlineAudio | undefined = content.parts[index].inlineData;
@@ -163,6 +205,7 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
           audioFiles.set(apiKey!, audio, file);
         }
         if (file) content.parts[index] = {fileData:{fileUri:file.uri,mimeType:file.mimeType}};
+        if (!firstAudio) firstAudio = { original: audio, mediaPart: content.parts[index] };
       }
     }
     const config = {...request.config, systemInstruction:system, tools:undefined, httpOptions:{timeout:timeout()}};
@@ -178,8 +221,43 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
     delete config.topP;
     delete config.topK;
     delete config.candidateCount;
+    let finalContents = contents;
+    if (options.cacheSharedSystem && firstAudio) {
+      const cacheName = await audioFiles.getOrCreateCache({
+        ai,
+        apiKey,
+        model,
+        audio: firstAudio.original,
+        mediaPart: firstAudio.mediaPart,
+        sharedSystem: options.cacheSharedSystem,
+        deadline,
+      });
+      if (cacheName) {
+        let removedMedia = false;
+        finalContents = contents.map((c: any, cIdx: number) => {
+          const nextParts = c.parts.filter((part: any) => {
+            if (
+              !removedMedia &&
+              (part.inlineData === firstAudio!.original ||
+                (firstAudio!.mediaPart?.fileData?.fileUri &&
+                  part.fileData?.fileUri === firstAudio!.mediaPart.fileData.fileUri))
+            ) {
+              removedMedia = true;
+              return false;
+            }
+            return true;
+          });
+          if (cIdx === 0) {
+            return { ...c, parts: [{ text: system }, ...nextParts] };
+          }
+          return { ...c, parts: nextParts };
+        });
+        config.cachedContent = cacheName;
+        delete config.systemInstruction;
+      }
+    }
     operation = 'generation';
-    const result=await ai.models.generateContent({...request,model,contents,config});
+    const result=await ai.models.generateContent({...request,model,contents:finalContents,config});
     if(result.candidates?.[0]?.finishReason !== 'STOP')throw new Error('Incomplete output');
     text=result.text;
     const meta = (result as any)?.usageMetadata;

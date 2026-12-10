@@ -1,13 +1,7 @@
 import { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import type { SwarmMode } from '../../shared/models';
-import { updateRegularUsersPaidModel, updateSwarmMode, type PaidModelPolicyStatus } from '../services/paidGemini';
-
-const SWARM_MODES: { id: SwarmMode; label: string; hint: string }[] = [
-  { id: 'balanced', label: 'Balanced Swarm', hint: '3 parallel listeners + Neon orchestrator' },
-  { id: 'budget', label: 'Budget Swarm', hint: 'Combined listener + Neon orchestrator' },
-  { id: 'legacy', label: 'Legacy', hint: 'Original sequential pipeline' },
-];
+import { DEFAULT_SWARM_MODE, normalizeSwarmMode, SWARM_MODE_OPTIONS, type SwarmMode } from '../../shared/models';
+import { updateSwarmMode, type PaidModelPolicyStatus } from '../services/paidGemini';
 
 export function AdminPaidModelControl({
   status,
@@ -23,22 +17,7 @@ export function AdminPaidModelControl({
 
   if (!status) return null;
 
-  const enabled = status.regularUsersEnabled;
-  const activeMode: SwarmMode = status.swarmMode ?? 'balanced';
-
-  async function toggle() {
-    if (saving || disabled) return;
-    setSaving(true);
-    setError('');
-    try {
-      const updated = await updateRegularUsersPaidModel(!enabled);
-      onChange(updated);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not update paid model access.');
-    } finally {
-      setSaving(false);
-    }
-  }
+  const activeMode: SwarmMode = normalizeSwarmMode(status.swarmMode) ?? DEFAULT_SWARM_MODE;
 
   async function switchMode(mode: SwarmMode) {
     if (saving || disabled || mode === activeMode) return;
@@ -54,11 +33,11 @@ export function AdminPaidModelControl({
     }
   }
 
-  const description = enabled
-    ? status.serverKeyConfigured
-      ? 'Regular users can run Gemini 4 Neon (Paid) using the studio paid API key or their own personal key.'
-      : 'Regular users can connect their own paid Gemini API key to use Gemini 4 Neon (Paid). Configure GEMINI_PAID_API_KEY in Vercel to share a studio key automatically.'
-    : 'Turned off for regular users. Only administrators can access Gemini 4 Neon (Paid) and paid key controls.';
+  const description = status.serverNeonAvailable
+    ? 'Studio paid key active for B1 (Neon Listener) and Gemini 4 Neon. Parallel Hydrogen modes (A1 / A2) require zero Neon spend.'
+    : status.serverKeyConfigured
+      ? 'Studio Gemini key configured for standard modes (A1 / A2). Users can connect a personal Neon key for B1 or Gemini 4 Neon.'
+      : 'Configure GEMINI_PAID_API_KEY in Vercel to share a studio key, or let users connect their own key for B1 / Gemini 4 Neon.';
 
   const updatedLabel =
     status.updatedAt && Number.isFinite(Date.parse(status.updatedAt))
@@ -66,20 +45,20 @@ export function AdminPaidModelControl({
       : null;
 
   return (
-    <section className="admin-paid-panel" aria-label="Admin paid model API control">
+    <section className="admin-paid-panel" aria-label="Admin swarm pipeline control">
       <div className="admin-paid-copy">
         <div className="admin-paid-eyebrow">
           <ShieldCheck size={15} aria-hidden="true" />
           <span>Admin control</span>
-          <span className={`admin-paid-pill ${enabled ? 'is-on' : 'is-off'}`}>
-            {enabled ? 'ON for regular users' : 'OFF for regular users'}
+          <span className={`admin-paid-pill ${status.serverNeonAvailable ? 'is-on' : 'is-off'}`}>
+            {status.serverNeonAvailable ? 'Studio Neon ready' : 'Standard keys'}
           </span>
         </div>
-        <h2>Paid model API for regular users</h2>
+        <h2>Default pipeline &amp; Neon key status</h2>
         <p>{description}</p>
         <div className="admin-swarm-modes" role="group" aria-label="Swarm orchestration mode">
-          <span className="admin-swarm-label">Swarm mode:</span>
-          {SWARM_MODES.map(mode => (
+          <span className="admin-swarm-label">Default mode:</span>
+          {SWARM_MODE_OPTIONS.map(mode => (
             <button
               key={mode.id}
               type="button"
@@ -99,23 +78,6 @@ export function AdminPaidModelControl({
             {error}
           </p>
         )}
-      </div>
-
-      <div className="admin-paid-action">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={enabled}
-          aria-label="Toggle paid model API access for regular users"
-          disabled={saving || disabled}
-          className={`admin-switch ${enabled ? 'is-on' : ''}`}
-          onClick={() => void toggle()}
-        >
-          <span className="admin-switch-track" aria-hidden="true">
-            <span className="admin-switch-thumb" />
-          </span>
-          <span className="admin-switch-label">{saving ? 'Saving…' : enabled ? 'ON' : 'OFF'}</span>
-        </button>
       </div>
     </section>
   );

@@ -110,7 +110,7 @@ export function annotateAudioSwarm(
     model: options.model ?? DEFAULT_MODEL,
     swarmMode: options.swarmMode,
     acousticFingerprint: options.acousticFingerprint ?? undefined,
-  }, true);
+  }, options.swarmMode === 'b1');
 }
 export function annotateAudio(audioFile: File, isSimplified = false, isHighAccuracy = false, creativeGuidance = '', audioDuration = 0, model: ModelId = DEFAULT_MODEL) {
   return request(audioFile, {action:'annotate', isSimplified, isHighAccuracy, creativeGuidance, audioDuration, model});

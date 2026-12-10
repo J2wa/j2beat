@@ -5,7 +5,7 @@ import { GOLDEN_NARRATIVE_RULES } from '../../shared/goldenAnnotation.js';
 import { INPUT_LANGUAGE_RULES } from '../../shared/inputLanguage.js';
 import { displayTimestamp, timestampSeconds } from '../../shared/manualSegments.js';
 import { MELODY_INSTRUCTION } from '../../shared/melody.js';
-import { GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type ModelId } from '../../shared/models.js';
+import { GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, NEMOTRON_MODEL, type ModelId } from '../../shared/models.js';
 import { NATURAL_MUSIC_WRITING } from '../../shared/naturalMusicWriting.js';
 import { splitResearch } from '../../shared/research.js';
 import { geminiApiKeys, geminiKeysForModel } from '../apiKeys.js';
@@ -77,9 +77,11 @@ export async function refineSingleSegment(
 
   const neonKeys = geminiKeysForModel(GEMINI_NEON_MODEL);
   const model: ModelId =
-    neonKeys.length > 0 && params.requestedModel !== GEMINI_HYDROGEN_MODEL
+    params.requestedModel === GEMINI_NEON_MODEL && neonKeys.length > 0
       ? GEMINI_NEON_MODEL
-      : params.requestedModel && params.requestedModel !== GEMINI_NEON_MODEL
+      : params.requestedModel &&
+          params.requestedModel !== GEMINI_NEON_MODEL &&
+          params.requestedModel !== NEMOTRON_MODEL
         ? params.requestedModel
         : GEMINI_HYDROGEN_MODEL;
   const fallbackKeys = geminiApiKeys().length === 0 ? neonKeys : undefined;

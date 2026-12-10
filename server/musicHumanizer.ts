@@ -1,12 +1,13 @@
 import { INPUT_LANGUAGE_RULES } from '../shared/inputLanguage.js';
 import { segmentWritingHints } from '../shared/naturalMusicWriting.js';
 import { parseAnnotation } from '../shared/annotationParser.js';
-import { generateWithFallback } from './providers.js';
+import { generateWithFallback, type ProviderUsage } from './providers.js';
 import { MUSIC_HUMANIZER_RULES, musicProseFields, applyMusicEdits } from '../shared/musicHumanizer.js';
 import { DEFAULT_MODEL, type ModelId } from '../shared/models.js';
 
 export interface WordingOptions {
   fieldId?: string;
+  fieldIds?: string[];
   instruction?: string;
   extraSystemRules?: string;
 }
@@ -27,14 +28,18 @@ function buildSurroundingContext(source: string, fieldLabel: string) {
   };
 }
 
-export async function humanizeMusic(
+export async function humanizeMusicWithMeta(
   source: string,
   model: ModelId = DEFAULT_MODEL,
   generate = generateWithFallback,
   options: WordingOptions = {},
-): Promise<string> {
+): Promise<{ text: string; usage?: ProviderUsage; modelUsed?: string }> {
   const allFields = musicProseFields(source);
-  const fields = options.fieldId ? allFields.filter(field => field.id === options.fieldId) : allFields;
+  const fields = options.fieldIds?.length
+    ? allFields.filter(field => options.fieldIds!.includes(field.id))
+    : options.fieldId
+      ? allFields.filter(field => field.id === options.fieldId)
+      : allFields;
   if (!fields.length) throw new Error('No music narrative or Global Musical Matrix fields were found.');
   const sectionCount = fields.filter(field => field.label.startsWith('Section ')).length;
   const writingHints = sectionCount > 0 ? segmentWritingHints(sectionCount) : '';
@@ -67,5 +72,18 @@ export async function humanizeMusic(
   if (!Array.isArray(parsed?.edits) || parsed.edits.some((edit: any) => !fields.some(field => field.id === edit?.id))) {
     throw new Error('Revision changed an unselected field.');
   }
-  return applyMusicEdits(source, parsed.edits);
+  return {
+    text: applyMusicEdits(source, parsed.edits),
+    usage: result.usage,
+    modelUsed: result.modelUsed,
+  };
+}
+
+export async function humanizeMusic(
+  source: string,
+  model: ModelId = DEFAULT_MODEL,
+  generate = generateWithFallback,
+  options: WordingOptions = {},
+): Promise<string> {
+  return (await humanizeMusicWithMeta(source, model, generate, options)).text;
 }

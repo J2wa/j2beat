@@ -43,11 +43,29 @@ export function researchFromResponse(response: any): ResearchReport {
   };
 }
 
-export async function researchSong(request: any, evidence: unknown, deadline: number, generate?: (request: any) => Promise<any>): Promise<ResearchReport> {
+export interface ResearchSongWithUsage {
+  report: ResearchReport;
+  usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number };
+  modelUsed: string;
+}
+
+export async function researchSongWithUsage(
+  request: any,
+  evidence: unknown,
+  deadline: number,
+  generate?: (request: any) => Promise<any>,
+): Promise<ResearchSongWithUsage> {
+  const zeroUsage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
   const keys = generate ? ['injected'] : geminiKeysForModel(request.model);
-  if (!keys.length) return unavailableResearch(request.model === GEMINI_NEON_MODEL
-    ? 'Google Search for Neon requires the paid key connected in Studio.'
-    : 'Google Search requires a configured Gemini API key.');
+  if (!keys.length) {
+    return {
+      report: unavailableResearch(request.model === GEMINI_NEON_MODEL
+        ? 'Google Search for Neon requires the paid key connected in Studio.'
+        : 'Google Search requires a configured Gemini API key.'),
+      usage: zeroUsage,
+      modelUsed: request.model ?? DEFAULT_MODEL,
+    };
+  }
   const clues = request.contents.flatMap((c: any) => c.parts).filter((p: any) => typeof p.text === 'string').map((p: any) => splitResearch(p.text).annotation).join('\n').slice(0, 18000);
   const searchDeadline = Math.min(deadline, Date.now() + 55000);
   const models = request.model === GEMINI_NEON_MODEL ? [GEMINI_NEON_MODEL] : [...new Set([request.model === NEMOTRON_MODEL ? DEFAULT_MODEL : request.model ?? DEFAULT_MODEL, 'gemini-2.5-flash'])];
@@ -66,10 +84,24 @@ export async function researchSong(request: any, evidence: unknown, deadline: nu
         },
       });
       const result = researchFromResponse(response);
-      if (result.status !== 'unavailable') return result;
+      const meta = (response as any)?.usageMetadata;
+      const usage = meta
+        ? {
+            inputTokens: Number(meta.promptTokenCount ?? 0),
+            cachedInputTokens: Number(meta.cachedContentTokenCount ?? 0),
+            outputTokens: Number(meta.candidatesTokenCount ?? 0) + Number(meta.thoughtsTokenCount ?? 0),
+          }
+        : zeroUsage;
+      if (result.status !== 'unavailable') {
+        return { report: result, usage, modelUsed: model };
+      }
     } catch { /* Bounded Gemini-only fallback; never label OpenRouter as Google Search. */ }
   }
-  return unavailableResearch();
+  return { report: unavailableResearch(), usage: zeroUsage, modelUsed: models[0] ?? DEFAULT_MODEL };
+}
+
+export async function researchSong(request: any, evidence: unknown, deadline: number, generate?: (request: any) => Promise<any>): Promise<ResearchReport> {
+  return (await researchSongWithUsage(request, evidence, deadline, generate)).report;
 }
 
 export function researchInstruction(report: ResearchReport): string {

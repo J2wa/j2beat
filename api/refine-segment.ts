@@ -2,7 +2,6 @@ import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
 import { DEFAULT_MODEL, GEMINI_NEON_MODEL, isModelId, type ModelId } from '../shared/models.js';
 import { geminiApiKeys, geminiKeyContext, paidGeminiApiKey } from '../server/apiKeys.js';
 import { requireSession, session } from '../server/auth.js';
-import { getPaidModelPolicy } from '../server/paidModelPolicy.js';
 import { AnalysisError } from '../server/providers.js';
 import { refineSingleSegment } from '../server/swarm/refineSegment.js';
 
@@ -37,18 +36,13 @@ export default async function handler(req: any, res: any) {
   }
 
   const requestedModel: ModelId = isModelId(b.model) ? b.model : DEFAULT_MODEL;
-  const policy = await getPaidModelPolicy();
   const currentSession = session(req);
-  const isAdmin = currentSession?.role === 'admin';
-  const allowed = isAdmin || policy.enabled;
   const headerKey = req.headers?.[GEMINI_KEY_HEADER];
-  const paidKey = allowed ? (isGeminiKey(headerKey) ? headerKey : paidGeminiApiKey()) : undefined;
+  const paidKey = isGeminiKey(headerKey) ? headerKey : paidGeminiApiKey();
 
   if (requestedModel === GEMINI_NEON_MODEL && !paidKey) {
     return res.status(403).json({
-      error: allowed
-        ? 'Connect a paid Gemini API key with Gemini 4 Neon access in Studio.'
-        : 'Paid model API is currently turned off for regular users by an administrator.',
+      error: 'Connect a paid Gemini API key with Gemini 4 Neon access in Studio.',
     });
   }
   if (!geminiApiKeys().length && !paidKey && !process.env.OPENROUTER_API_KEY) {

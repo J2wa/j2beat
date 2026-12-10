@@ -4,20 +4,20 @@ import { GOLDEN_GLOBAL_RULES, GOLDEN_NARRATIVE_RULES, LYRICS_UNAVAILABLE } from 
 import { INPUT_LANGUAGE_RULES } from '../../shared/inputLanguage.js';
 import { displayTimestamp } from '../../shared/manualSegments.js';
 import { MELODY_INSTRUCTION } from '../../shared/melody.js';
-import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type ModelId } from '../../shared/models.js';
+import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type ModelId, type SwarmMode } from '../../shared/models.js';
 import { NATURAL_MUSIC_WRITING, segmentWritingHints } from '../../shared/naturalMusicWriting.js';
 import type { ResearchReport } from '../../shared/research.js';
 import type { AcousticFingerprint, ModelCallCost, SegmentConfidence } from '../../shared/swarmTypes.js';
-import { geminiApiKeys, geminiKeysForModel } from '../apiKeys.js';
+import { geminiApiKeys, geminiKeysForModel, paidGeminiApiKey } from '../apiKeys.js';
 import { timelineIssues } from '../musicPipeline.js';
 import { AnalysisError, generateWithFallback } from '../providers.js';
 import { researchInstruction } from '../songResearch.js';
 import { emptyTokenUsage, estimateCallCostUsd } from '../tokenPricing.js';
 import type { SwarmListeningBundle } from './specialists.js';
 
-const ORCHESTRATOR_PROMPT = `You are the Neon Music Annotation Orchestrator.
+const ORCHESTRATOR_PROMPT = `You are the Music Annotation Orchestrator.
 You receive:
-1. Structured observations from 3 specialist audio listeners (Structure/Timing, Instruments/Vocals/Melody, Global Mix/Lyrics).
+1. Structured observations from specialist audio listeners (Structure/Timing, Instruments/Vocals/Melody, Global Mix/Lyrics).
 2. Deterministic client Web Audio DSP telemetry (stereo width, 4-band spectrum, noise floor/clipping, novelty peaks, ending behavior, BPM).
 3. Grounded Google Search context (for global song facts ONLY, with inline citations).
 4. Learned Studio Playbook rules + Gold human style exemplars (cadence references ONLY, never musical facts).
@@ -124,14 +124,8 @@ function alignSpecialistBundle(bundle: SwarmListeningBundle) {
   };
 }
 
-export function chooseOrchestratorModel(requestedModel?: ModelId): ModelId {
-  const neonKeys = geminiKeysForModel(GEMINI_NEON_MODEL);
-  if (neonKeys.length > 0 && requestedModel !== GEMINI_FLASH_LITE_MODEL) {
-    return GEMINI_NEON_MODEL;
-  }
-  if (requestedModel && requestedModel !== GEMINI_NEON_MODEL) {
-    return requestedModel;
-  }
+export function chooseOrchestratorModel(swarmMode: Exclude<SwarmMode, 'legacy'> = 'a1'): ModelId {
+  if (swarmMode === 'a2') return GEMINI_FLASH_LITE_MODEL;
   return GEMINI_HYDROGEN_MODEL;
 }
 
@@ -145,6 +139,7 @@ export async function synthesizeWithOrchestrator(
     guidanceText?: string;
     songHint?: string;
     isSimplified?: boolean;
+    swarmMode?: Exclude<SwarmMode, 'legacy'>;
     requestedModel?: ModelId;
     deadline: number;
   },
@@ -158,9 +153,12 @@ export async function synthesizeWithOrchestrator(
   callCost: ModelCallCost;
 }> {
   const { bundle, duration, fingerprint, research, retrievedPromptBlock, guidanceText, songHint, isSimplified, deadline } = params;
-  const targetModel = chooseOrchestratorModel(params.requestedModel);
+  const targetModel = chooseOrchestratorModel(params.swarmMode ?? 'a1');
   const aligned = alignSpecialistBundle(bundle);
-  const fallbackKeys = geminiApiKeys().length === 0 ? geminiKeysForModel(GEMINI_NEON_MODEL) : undefined;
+  const fallbackKeys =
+    geminiApiKeys().length === 0
+      ? [...new Set([...geminiKeysForModel(GEMINI_NEON_MODEL), paidGeminiApiKey()].filter((k): k is string => Boolean(k)))]
+      : undefined;
 
   const toneDirective = isSimplified
     ? '\nSIMPLE LANGUAGE MODE: Favor everyday words over specialist jargon when meaning stays exact.'
@@ -215,8 +213,8 @@ export async function synthesizeWithOrchestrator(
         deadline: Math.min(deadline, Date.now() + 95000),
         metadataOnly: true,
         copyeditOnly: true,
-        thinkingLevel: 'LOW',
-        fallbackKeys,
+        thinkingLevel: targetModel === GEMINI_FLASH_LITE_MODEL ? 'MINIMAL' : 'LOW',
+        fallbackKeys: fallbackKeys?.length ? fallbackKeys : undefined,
       },
     );
     const used = res.modelUsed || targetModel;
@@ -284,7 +282,7 @@ export async function synthesizeWithOrchestrator(
     ...draft,
     modelUsed: actualModel,
     callCost: {
-      agent: 'neon_orchestrator',
+      agent: targetModel === GEMINI_FLASH_LITE_MODEL ? 'flash_lite_orchestrator' : 'hydrogen_orchestrator',
       model: actualModel,
       usage: totalUsage,
       costUsd: Number(totalCost.toFixed(6)),

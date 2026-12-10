@@ -2,8 +2,6 @@ import { GEMINI_KEY_HEADER, isGeminiKey } from '../../shared/geminiKey';
 import { GEMINI_NEON_MODEL, type SwarmMode } from '../../shared/models';
 
 export type PaidModelPolicyStatus = {
-  regularUsersEnabled: boolean;
-  allowed: boolean;
   serverKeyConfigured: boolean;
   serverNeonAvailable: boolean;
   swarmMode?: SwarmMode;
@@ -34,23 +32,6 @@ export async function checkPaidGeminiKey(key: string, signal: AbortSignal): Prom
     throw new Error(typeof data.error === 'string' ? data.error : 'Could not check the Gemini key. Try again.');
   }
   return { neon: data.neon };
-}
-
-export async function updateRegularUsersPaidModel(
-  regularUsersEnabled: boolean,
-  signal?: AbortSignal,
-): Promise<PaidModelPolicyStatus> {
-  const response = await fetch('/api/status', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ regularUsersEnabled }),
-    signal,
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data.paidModel || typeof data.paidModel.regularUsersEnabled !== 'boolean') {
-    throw new Error(typeof data.error === 'string' ? data.error : 'Could not update paid model access. Try again.');
-  }
-  return data.paidModel as PaidModelPolicyStatus;
 }
 
 export async function updateSwarmMode(

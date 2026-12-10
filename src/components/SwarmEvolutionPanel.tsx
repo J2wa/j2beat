@@ -154,6 +154,32 @@ export function SwarmEvolutionPanel({ disabled = false }: { disabled?: boolean }
               </div>
             </div>
 
+            {data.metrics.modelScorecards.length > 0 && (
+              <div className="swarm-playbook-box">
+                <h3>Model Scorecards</h3>
+                <table className="swarm-scorecard-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Model</th>
+                      <th scope="col">Runs</th>
+                      <th scope="col">Avg Cost</th>
+                      <th scope="col">Avg Lint</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.metrics.modelScorecards.map(score => (
+                      <tr key={score.model}>
+                        <td className="mono">{score.model}</td>
+                        <td className="mono">{score.runs}</td>
+                        <td className="mono">${score.avgCostUsd.toFixed(4)}</td>
+                        <td className="mono">{score.avgLintScore}/100</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
             {(data.metrics.topAddedInstruments.length > 0 || data.metrics.topRemovedInstruments.length > 0 || data.metrics.topRelabels.length > 0) && (
               <div className="swarm-diff-trends">
                 {data.metrics.topAddedInstruments.length > 0 && (

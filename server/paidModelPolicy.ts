@@ -1,13 +1,11 @@
 import { get, put } from '@vercel/blob';
-import { isSwarmMode, type SwarmMode } from '../shared/models.js';
-import { adminConfigured } from './auth.js';
+import { DEFAULT_SWARM_MODE, normalizeSwarmMode, type SwarmMode } from '../shared/models.js';
 
 export const PAID_MODEL_POLICY_PATH = 'config/paid-model-access.json';
 const CACHE_TTL_MS = 5000;
 
 export type PaidModelPolicy = {
-  enabled: boolean;
-  swarmMode?: SwarmMode;
+  swarmMode: SwarmMode;
   updatedAt?: string;
   updatedBy?: string;
 };
@@ -15,21 +13,10 @@ export type PaidModelPolicy = {
 let memoryPolicy: PaidModelPolicy | null = null;
 let cachedPolicy: { value: PaidModelPolicy; expiresAt: number } | null = null;
 
-function parseEnvDefault(): boolean | undefined {
-  const raw = process.env.PAID_MODEL_REGULAR_USERS_DEFAULT?.trim().toLowerCase();
-  if (!raw) return undefined;
-  if (['1', 'true', 'yes', 'on'].includes(raw)) return true;
-  if (['0', 'false', 'no', 'off'].includes(raw)) return false;
-  return undefined;
-}
-
 function defaultPolicy(): PaidModelPolicy {
-  const envDefault = parseEnvDefault();
-  const swarmDefault = isSwarmMode(process.env.SWARM_DEFAULT_MODE) ? process.env.SWARM_DEFAULT_MODE : 'balanced';
-  if (envDefault !== undefined) return { enabled: envDefault, swarmMode: swarmDefault };
-  // Safe default when admin governance is configured: OFF until an admin turns it ON.
-  // When ADMIN_PASSWORD is not configured, keep existing behavior enabled.
-  return { enabled: !adminConfigured(), swarmMode: swarmDefault };
+  return {
+    swarmMode: normalizeSwarmMode(process.env.SWARM_DEFAULT_MODE) ?? DEFAULT_SWARM_MODE,
+  };
 }
 
 function hasBlobBackend() {
@@ -47,10 +34,10 @@ export async function getPaidModelPolicy(options?: { bypassCache?: boolean }): P
       const stored = await get(PAID_MODEL_POLICY_PATH, { access: 'private' });
       if (stored && stored.statusCode === 200) {
         const parsed = JSON.parse(await new Response(stored.stream).text()) as Partial<PaidModelPolicy>;
-        if (typeof parsed.enabled === 'boolean') {
+        const normalized = normalizeSwarmMode(parsed.swarmMode);
+        if (normalized) {
           const policy: PaidModelPolicy = {
-            enabled: parsed.enabled,
-            swarmMode: isSwarmMode(parsed.swarmMode) ? parsed.swarmMode : 'balanced',
+            swarmMode: normalized,
             updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
             updatedBy: typeof parsed.updatedBy === 'string' ? parsed.updatedBy : undefined,
           };
@@ -69,14 +56,11 @@ export async function getPaidModelPolicy(options?: { bypassCache?: boolean }): P
 }
 
 export async function setPaidModelPolicy(input: {
-  enabled: boolean;
-  swarmMode?: SwarmMode;
+  swarmMode: SwarmMode;
   updatedBy: string;
 }): Promise<PaidModelPolicy> {
-  const current = await getPaidModelPolicy({ bypassCache: true }).catch(() => defaultPolicy());
   const next: PaidModelPolicy = {
-    enabled: Boolean(input.enabled),
-    swarmMode: isSwarmMode(input.swarmMode) ? input.swarmMode : current.swarmMode ?? 'balanced',
+    swarmMode: normalizeSwarmMode(input.swarmMode) ?? DEFAULT_SWARM_MODE,
     updatedAt: new Date().toISOString(),
     updatedBy: input.updatedBy.slice(0, 80),
   };
@@ -99,3 +83,4 @@ export function resetPaidModelPolicyForTests() {
   memoryPolicy = null;
   cachedPolicy = null;
 }
+

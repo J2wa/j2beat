@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
-import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL } from '../shared/models.ts';
+import {
+  GEMINI_FLASH_LITE_MODEL,
+  GEMINI_HYDROGEN_MODEL,
+  GEMINI_NEON_MODEL,
+  normalizeSwarmMode,
+} from '../shared/models.ts';
 import { parseAnnotation } from '../shared/annotationParser.ts';
+import { splitResearch } from '../shared/research.ts';
 import type { AcousticFingerprint } from '../shared/swarmTypes.ts';
 import { geminiKeyContext } from '../server/apiKeys.ts';
 import { runSwarmAnnotation } from '../server/swarm/pipeline.ts';
@@ -53,27 +59,48 @@ try {
   process.env.GEMINI_API_KEY = 'test-free-key';
   process.env.GEMINI_PAID_API_KEY = 'test-paid-neon-key';
 
-  // 1. Balanced Mode: 3 parallel listeners + shared AudioFiles + Neon orchestrator + Hydrogen Patch Critic
-  const recordedCalls: Array<{ model: string; sys: string; hasAudioFiles: boolean; inline: boolean }> = [];
+  // 0. Swarm mode normalization (including backward-compatible aliases)
+  assert.equal(normalizeSwarmMode('a1'), 'a1');
+  assert.equal(normalizeSwarmMode('a2'), 'a2');
+  assert.equal(normalizeSwarmMode('b1'), 'b1');
+  assert.equal(normalizeSwarmMode('legacy'), 'legacy');
+  assert.equal(normalizeSwarmMode('balanced'), 'a1');
+  assert.equal(normalizeSwarmMode('budget'), 'a2');
+  assert.equal(normalizeSwarmMode('unknown'), undefined);
+
+  const mockResearch = async () => ({
+    status: 'grounded' as const,
+    message: 'Verified match found.',
+    summary: 'Song title: Test Track; Performing Artists: Test Artist.',
+    sources: [{ id: 1, title: 'Source', url: 'https://example.test/song' }],
+    queries: ['Test Track Test Artist'],
+  });
+
+  // 1. A1 Mode (Parallel Hydrogen): 2x Hydrogen + Flash-Lite cached parallel listeners -> Hydrogen orchestrator,
+  //    skipping audio_patch_critic cleanly when lint score >= 96 and no low-confidence segments.
+  const recordedCalls: Array<{ model: string; sys: string; hasAudioFiles: boolean; hasCacheHint: boolean }> = [];
   const sharedAudioFileRefs = new Set<unknown>();
 
-  const mockGenerate = async (request: any, opts: any = {}) => {
+  const a1Generate = async (request: any, opts: any = {}) => {
     const sys = String(request?.config?.systemInstruction ?? '');
     const model = String(request?.model ?? '');
-    const parts = request?.contents?.[0]?.parts ?? [];
-    const inline = parts.some((p: any) => Boolean(p?.inlineData));
-    recordedCalls.push({ model, sys: sys.slice(0, 48), hasAudioFiles: Boolean(opts?.audioFiles), inline });
+    recordedCalls.push({
+      model,
+      sys: sys.slice(0, 48),
+      hasAudioFiles: Boolean(opts?.audioFiles),
+      hasCacheHint: Boolean(opts?.cacheSharedSystem),
+    });
     if (opts?.audioFiles) sharedAudioFileRefs.add(opts.audioFiles);
 
     if (sys.includes('Structure & Timing Listener')) {
       return {
         modelUsed: model || GEMINI_HYDROGEN_MODEL,
-        usage: { inputTokens: 4000, cachedInputTokens: 0, outputTokens: 250 },
+        usage: { inputTokens: 4000, cachedInputTokens: 2000, outputTokens: 250 },
         text: JSON.stringify({
           overview: 'Tight indie synth-pop arrangement shifting cleanly into an outro.',
           sections: [
             { start: 0, end: 20, label: 'intro', observations: 'Clean synthesizer chords open at a moderate pulse.', confidence: 'high' },
-            { start: 20, end: 60, label: 'verse', observations: 'Lead vocals and brushed snare enter over pulsing bass.', confidence: 'medium' },
+            { start: 20, end: 60, label: 'verse', observations: 'Lead vocals and drum kit enter over pulsing bass.', confidence: 'high' },
             { start: 60, end: 90, label: 'outro', observations: 'Full chorus energy eases back into sustained chords and fades out cleanly.', confidence: 'high' },
           ],
           endingDescription: 'Clean fade-out over the final six seconds.',
@@ -85,11 +112,11 @@ try {
     if (sys.includes('Instruments, Vocals & Melody Listener')) {
       return {
         modelUsed: model || GEMINI_HYDROGEN_MODEL,
-        usage: { inputTokens: 4200, cachedInputTokens: 1000, outputTokens: 280 },
+        usage: { inputTokens: 4200, cachedInputTokens: 2500, outputTokens: 280 },
         text: JSON.stringify({
           intervals: [
             { start: 0, end: 20, instruments: ['Synthesizer'], roles: 'Warm analog chords hold the harmony.', playingTechniques: 'Sustained block voicings', vocals: '', melody: 'Synthesizer plays a slow two-bar motif.', vibe: ['Warm'], uncertainties: '', confidence: 'high' },
-            { start: 20, end: 60, instruments: ['Synthesizer', 'Drum kit', 'Lead vocals'], roles: 'Kick and snare lock in under relaxed vocals.', playingTechniques: 'Pocketed groove', vocals: 'Centered intimate lead singing.', melody: '', vibe: ['Groovy'], uncertainties: '', confidence: 'medium' },
+            { start: 20, end: 60, instruments: ['Synthesizer', 'Drum kit', 'Lead vocals'], roles: 'Kick and snare lock in under relaxed vocals.', playingTechniques: 'Pocketed groove', vocals: 'Centered intimate lead singing.', melody: '', vibe: ['Groovy'], uncertainties: '', confidence: 'high' },
             { start: 60, end: 90, instruments: ['Synthesizer', 'Drum kit', 'Lead vocals', 'Backing vocals'], roles: 'Layered harmonies expand the stereo chorus feel.', playingTechniques: 'Multi-tracked vocal sustains', vocals: 'Stacked harmonies support the lead phrasing.', melody: '', vibe: ['Uplifting'], uncertainties: '', confidence: 'high' },
           ],
         }),
@@ -121,19 +148,19 @@ try {
       };
     }
 
-    if (sys.includes('Neon Music Annotation Orchestrator')) {
+    if (sys.includes('Music Annotation Orchestrator')) {
       return {
-        modelUsed: model || GEMINI_NEON_MODEL,
+        modelUsed: model || GEMINI_HYDROGEN_MODEL,
         usage: { inputTokens: 1800, cachedInputTokens: 0, outputTokens: 700 },
         text: JSON.stringify({
           sections: [
             {
               startTime: '0:00',
               type: 'intro',
-              description: 'Warm synthesizer block chords open with a rising two-bar motif over soft studio air.',
+              description: 'Warm synthesizer block chords open gently over soft studio air.',
               instruments: 'Synthesizer',
               vibe: 'Warm',
-              melody: 'Synthesizer outlines a gentle two-bar ascending motif.',
+              melody: 'Synthesizer outlines a gentle ascending motif.',
             },
             {
               startTime: '0:20',
@@ -146,7 +173,7 @@ try {
             {
               startTime: '1:00',
               type: 'outro',
-              description: 'Stacked backing vocals widen around the lead voice before the drums drop away and the track fades out.',
+              description: 'Stacked backing vocals widen around the lead voice before the drum kit drops out and synthesizer chords fade cleanly.',
               instruments: 'Synthesizer, Drum kit, Lead vocals, Backing vocals',
               vibe: 'Uplifting',
               melody: '',
@@ -154,7 +181,7 @@ try {
           ],
           segmentConfidence: [
             { startTime: '0:00', level: 'high' },
-            { startTime: '0:20', level: 'medium', reason: 'Transition boundary near 0:20' },
+            { startTime: '0:20', level: 'high' },
             { startTime: '1:00', level: 'high' },
           ],
           global: {
@@ -169,6 +196,92 @@ try {
       };
     }
 
+    throw new Error(`Unexpected prompt in a1Generate: ${sys.slice(0, 80)}`);
+  };
+
+  const a1Result = await geminiKeyContext.run('test-paid-neon-key', () =>
+    runSwarmAnnotation(
+      {
+        audio: { data: Buffer.from('fake-audio').toString('base64'), type: 'audio/mpeg' },
+        duration: 90,
+        swarmMode: 'a1',
+        songHint: 'test-track.mp3',
+        fingerprint: SAMPLE_FINGERPRINT,
+      },
+      { generate: a1Generate as any, research: mockResearch as any },
+    ),
+  );
+
+  assert.equal(sharedAudioFileRefs.size, 1, 'All specialists must share a single GeminiAudioFiles instance');
+  assert.equal(a1Result.swarmMeta.swarmMode, 'a1');
+  assert.equal(a1Result.swarmMeta.orchestratorModel, GEMINI_HYDROGEN_MODEL, 'A1 orchestrator uses Hydrogen (never Neon)');
+  assert.equal(splitResearch(a1Result.text).audioQaIncomplete, false, 'Clean lint skip marks audioQaIncomplete=false');
+  assert.ok(!a1Result.swarmMeta.calls.some(c => c.agent === 'audio_patch_critic'), 'High lint score skips critic');
+  assert.ok(recordedCalls.filter(c => c.hasCacheHint).length >= 2, 'Parallel Hydrogen listeners pass shared cache hint');
+
+  const listenerModels = a1Result.swarmMeta.calls.filter(c => c.agent.endsWith('_listener'));
+  assert.equal(listenerModels.length, 3);
+  assert.ok(listenerModels.some(c => c.agent === 'structure_listener' && c.model === GEMINI_HYDROGEN_MODEL));
+  assert.ok(listenerModels.some(c => c.agent === 'instruments_listener' && c.model === GEMINI_HYDROGEN_MODEL));
+  assert.ok(listenerModels.some(c => c.agent === 'global_listener' && c.model === GEMINI_FLASH_LITE_MODEL));
+
+  // 2. A2 Mode (Hydrogen listeners + Flash-Lite writer) + lint-gated critic trigger + targeted Flash-Lite humanizer
+  let humanizerPayloadFields: Array<{ id: string; label: string; text: string }> = [];
+  const a2Generate = async (request: any, opts: any = {}) => {
+    const sys = String(request?.config?.systemInstruction ?? '');
+    const model = String(request?.model ?? '');
+
+    if (sys.includes('Structure & Timing Listener') || sys.includes('Instruments, Vocals & Melody Listener') || sys.includes('Global Mix, Harmony & Lyrics Listener')) {
+      return a1Generate(request, opts);
+    }
+    if (sys.includes('Music Annotation Orchestrator')) {
+      assert.equal(model, GEMINI_FLASH_LITE_MODEL, 'A2 orchestrator must use Flash-Lite');
+      return {
+        modelUsed: GEMINI_FLASH_LITE_MODEL,
+        usage: { inputTokens: 1600, cachedInputTokens: 0, outputTokens: 600 },
+        text: JSON.stringify({
+          sections: [
+            {
+              startTime: '0:00',
+              type: 'intro',
+              description: 'Warm synthesizer block chords weave a sonic tapestry (gently) over soft studio air.',
+              instruments: 'Synthesizer',
+              vibe: 'Warm',
+              melody: '',
+            },
+            {
+              startTime: '0:20',
+              type: 'verse',
+              description: 'Drum kit grooves anchor centered lead vocals over steady synthesizer chords.',
+              instruments: 'Synthesizer, Drum kit, Lead vocals',
+              vibe: 'Groovy',
+              melody: '',
+            },
+            {
+              startTime: '1:00',
+              type: 'outro',
+              description: 'Backing vocals support the lead voice before the drum kit drops away and synthesizer chords fade cleanly.',
+              instruments: 'Synthesizer, Drum kit, Lead vocals, Backing vocals',
+              vibe: 'Uplifting',
+              melody: '',
+            },
+          ],
+          segmentConfidence: [
+            { startTime: '0:00', level: 'high' },
+            { startTime: '0:20', level: 'high' },
+            { startTime: '1:00', level: 'high' },
+          ],
+          global: {
+            genreEraSceneTags: 'Synth-pop',
+            genreEraScene: 'Clean modern synth-pop production.',
+            tempoRhythmGrooveTags: 'Mid-tempo',
+            tempoRhythmGroove: 'Mid-tempo 118 BPM pulse grounded by crisp kick and snare hits.',
+            vocalTags: 'Intimate',
+            vocal: 'Centered lead singing supported by wide backing harmonies.',
+          },
+        }),
+      };
+    }
     if (sys.includes('Audio Patch Critic')) {
       return {
         modelUsed: model || GEMINI_HYDROGEN_MODEL,
@@ -185,75 +298,67 @@ try {
         }),
       };
     }
-
-    throw new Error(`Unexpected prompt in mockGenerate: ${sys.slice(0, 80)}`);
+    if (sys.includes('edit music annotations for clear, natural, objective English')) {
+      assert.equal(model, GEMINI_FLASH_LITE_MODEL, 'Targeted conditional humanizer must use Flash-Lite');
+      const payload = JSON.parse(String(request.contents[0].parts[0].text));
+      humanizerPayloadFields = payload.fields;
+      return {
+        modelUsed: GEMINI_FLASH_LITE_MODEL,
+        usage: { inputTokens: 600, cachedInputTokens: 0, outputTokens: 80 },
+        text: JSON.stringify({
+          edits: [
+            {
+              id: payload.fields[0].id,
+              text: 'Warm synthesizer block chords hold sustained voicings gently over soft studio air.',
+            },
+          ],
+        }),
+      };
+    }
+    throw new Error(`Unexpected prompt in a2Generate: ${sys.slice(0, 80)}`);
   };
 
-  const mockResearch = async () => ({
-    status: 'grounded' as const,
-    message: 'Verified match found.',
-    summary: 'Song title: Test Track; Performing Artists: Test Artist.',
-    sources: [{ id: 1, title: 'Source', url: 'https://example.test/song' }],
-    queries: ['Test Track Test Artist'],
-  });
-
-  const balancedResult = await geminiKeyContext.run('test-paid-neon-key', () =>
-    runSwarmAnnotation(
-      {
-        audio: { data: Buffer.from('fake-audio').toString('base64'), type: 'audio/mpeg' },
-        duration: 90,
-        swarmMode: 'balanced',
-        songHint: 'test-track.mp3',
-        fingerprint: SAMPLE_FINGERPRINT,
-      },
-      { generate: mockGenerate as any, research: mockResearch as any },
-    ),
+  const a2Result = await runSwarmAnnotation(
+    {
+      audio: { data: Buffer.from('fake-audio').toString('base64'), type: 'audio/mpeg' },
+      duration: 90,
+      swarmMode: 'a2',
+      songHint: 'test-track.mp3',
+      fingerprint: SAMPLE_FINGERPRINT,
+    },
+    { generate: a2Generate as any, research: mockResearch as any },
   );
 
-  assert.equal(sharedAudioFileRefs.size, 1, 'All specialists and critic must share a single GeminiAudioFiles instance');
-  assert.equal(balancedResult.swarmMeta.swarmMode, 'balanced');
-  assert.equal(balancedResult.swarmMeta.orchestratorModel, GEMINI_NEON_MODEL);
-  assert.equal(balancedResult.swarmMeta.patchesApplied.length, 1);
-  assert.equal(balancedResult.swarmMeta.patchesApplied[0].op, 'shift_boundary');
-  assert.ok(balancedResult.swarmMeta.totalTokens.inputTokens > 15000);
-  assert.ok(balancedResult.swarmMeta.estimatedCostUsd > 0);
-  const parsedBalanced = parseAnnotation(balancedResult.text);
-  assert.equal(parsedBalanced.sections[1].startTime, '0:22', 'Audio Patch Critic boundary shift must apply');
+  assert.equal(a2Result.swarmMeta.swarmMode, 'a2');
+  assert.equal(a2Result.swarmMeta.orchestratorModel, GEMINI_FLASH_LITE_MODEL);
+  assert.equal(a2Result.swarmMeta.patchesApplied.length, 1);
+  assert.equal(a2Result.swarmMeta.patchesApplied[0].op, 'shift_boundary');
+  assert.ok(a2Result.swarmMeta.calls.some(c => c.agent === 'audio_patch_critic'), 'Lint warning (<96 score) triggers critic');
+  assert.equal(a2Result.swarmMeta.humanizedAutomatically, true);
+  assert.equal(humanizerPayloadFields.length, 1, 'Conditional humanizer sends only lint-flagged fields');
+  assert.equal(humanizerPayloadFields[0].label, 'Section 1: Narrative Description');
+  const humCall = a2Result.swarmMeta.calls.find(c => c.agent === 'conditional_humanizer');
+  assert.ok(humCall);
+  assert.equal(humCall.model, GEMINI_FLASH_LITE_MODEL);
+  assert.equal(humCall.usage.inputTokens, 600);
+  assert.ok(humCall.costUsd > 0 && humCall.costUsd < 0.006, 'Humanizer records real Flash-Lite cost instead of fixed $0.006');
+  const parsedA2 = parseAnnotation(a2Result.text);
+  assert.equal(parsedA2.sections[1].startTime, '0:22');
+  assert.ok(!parsedA2.sections[0].description.includes('sonic tapestry'));
 
-  // Verify models used for the 3 listeners
-  const listenerModels = balancedResult.swarmMeta.calls.filter(c => c.agent.endsWith('_listener'));
-  assert.equal(listenerModels.length, 3);
-  assert.ok(listenerModels.some(c => c.agent === 'structure_listener' && c.model === GEMINI_HYDROGEN_MODEL));
-  assert.ok(listenerModels.some(c => c.agent === 'instruments_listener' && c.model === GEMINI_HYDROGEN_MODEL));
-  assert.ok(listenerModels.some(c => c.agent === 'global_listener' && c.model === GEMINI_FLASH_LITE_MODEL));
-
-  // 2. Fallback when paid Neon key context is unset -> Orchestrator gracefully uses gemini-4-hydrogen
-  delete process.env.GEMINI_PAID_API_KEY;
-  const fallbackResult = await geminiKeyContext.run(undefined, () =>
-    runSwarmAnnotation(
-      {
-        audio: { data: Buffer.from('fake-audio').toString('base64'), type: 'audio/mpeg' },
-        duration: 90,
-        swarmMode: 'balanced',
-        songHint: 'test-track.mp3',
-        fingerprint: SAMPLE_FINGERPRINT,
-      },
-      { generate: mockGenerate as any, research: mockResearch as any },
-    ),
-  );
-  assert.equal(fallbackResult.swarmMeta.orchestratorModel, GEMINI_HYDROGEN_MODEL);
-
-  // 3. Budget Mode: 1 combined listener + Orchestrator
-  const budgetCalls: string[] = [];
-  const budgetGenerate = async (request: any, opts: any = {}) => {
+  // 3. B1 Mode (Neon Listener Only): 1x Neon combined listener -> Hydrogen orchestrator,
+  //    falling back to Hydrogen listener when Neon key is unavailable.
+  const b1SeenModels: Array<{ agent: string; model: string }> = [];
+  const b1Generate = async (request: any) => {
     const sys = String(request?.config?.systemInstruction ?? '');
-    budgetCalls.push(String(request?.model ?? ''));
+    const model = String(request?.model ?? '');
     if (sys.includes('combining structure, per-section instrumentation')) {
+      b1SeenModels.push({ agent: 'combined_listener', model });
       return {
-        modelUsed: GEMINI_HYDROGEN_MODEL,
+        modelUsed: model,
         usage: { inputTokens: 3500, cachedInputTokens: 0, outputTokens: 450 },
         text: JSON.stringify({
-          overview: 'Budget compact overview.',
+          overview: 'Compact acoustic piano overview.',
           isInstrumental: true,
           endingDescription: 'Sustained chord decays to silence.',
           sections: [
@@ -267,9 +372,10 @@ try {
         }),
       };
     }
-    if (sys.includes('Neon Music Annotation Orchestrator')) {
+    if (sys.includes('Music Annotation Orchestrator')) {
+      b1SeenModels.push({ agent: 'orchestrator', model });
       return {
-        modelUsed: GEMINI_HYDROGEN_MODEL,
+        modelUsed: model,
         usage: { inputTokens: 1200, cachedInputTokens: 0, outputTokens: 500 },
         text: JSON.stringify({
           sections: [
@@ -294,17 +400,39 @@ try {
     };
   };
 
-  const budgetResult = await runSwarmAnnotation(
-    {
-      audio: { data: Buffer.from('fake-audio').toString('base64'), type: 'audio/mpeg' },
-      duration: 60,
-      swarmMode: 'budget',
-    },
-    { generate: budgetGenerate as any, research: mockResearch as any },
+  const b1Result = await geminiKeyContext.run('test-paid-neon-key', () =>
+    runSwarmAnnotation(
+      {
+        audio: { data: Buffer.from('fake-audio').toString('base64'), type: 'audio/mpeg' },
+        duration: 60,
+        swarmMode: 'b1',
+      },
+      { generate: b1Generate as any, research: mockResearch as any },
+    ),
   );
-  assert.equal(budgetResult.swarmMeta.swarmMode, 'budget');
-  assert.equal(budgetResult.swarmMeta.calls.filter(c => c.agent.includes('listener')).length, 1);
-  assert.equal(budgetResult.swarmMeta.calls[0].agent, 'combined_listener');
+  assert.equal(b1Result.swarmMeta.swarmMode, 'b1');
+  assert.equal(b1Result.swarmMeta.calls.filter(c => c.agent.includes('listener')).length, 1);
+  assert.equal(b1Result.swarmMeta.calls[0].agent, 'neon_combined_listener');
+  assert.equal(b1SeenModels[0].model, GEMINI_NEON_MODEL, 'B1 listener uses Neon when key is configured');
+  assert.equal(b1SeenModels[1].model, GEMINI_HYDROGEN_MODEL, 'B1 writer stays on Hydrogen');
+  assert.equal(b1Result.swarmMeta.orchestratorModel, GEMINI_HYDROGEN_MODEL);
+
+  delete process.env.GEMINI_PAID_API_KEY;
+  b1SeenModels.length = 0;
+  const b1Fallback = await geminiKeyContext.run(undefined, () =>
+    runSwarmAnnotation(
+      {
+        audio: { data: Buffer.from('fake-audio').toString('base64'), type: 'audio/mpeg' },
+        duration: 60,
+        swarmMode: 'b1',
+      },
+      { generate: b1Generate as any, research: mockResearch as any },
+    ),
+  );
+  assert.equal(b1Fallback.swarmMeta.calls[0].agent, 'combined_listener');
+  assert.equal(b1SeenModels[0].model, GEMINI_HYDROGEN_MODEL, 'B1 listener falls back to Hydrogen without Neon key');
+  assert.equal(b1Fallback.swarmMeta.orchestratorModel, GEMINI_HYDROGEN_MODEL);
+  process.env.GEMINI_PAID_API_KEY = 'test-paid-neon-key';
 
   // 4. Direct applyStructuredPatches check: splits >60s segment, clamps segment 0, updates global & uncertainty
   const patched = applyStructuredPatches(
@@ -332,10 +460,11 @@ try {
   assert.equal(patched.globalMetadata.tempoRhythmGroove, 'Mid-tempo 120 BPM groove.');
   assert.equal(patched.segmentConfidence[2].level, 'low');
 
-  // 5. Surgical single-segment refinement isolates changes to target row & leaves neighbors/footer untouched
+  // 5. Surgical single-segment refinement isolates changes, preserves neighbors/footer, and honors non-Neon requestedModel
+  let capturedRefineModel = '';
   const refined = await refineSingleSegment(
     {
-      fullAnnotation: balancedResult.text,
+      fullAnnotation: a1Result.text,
       segmentIndex: 1,
       totalDuration: 90,
       audioClip: {
@@ -345,30 +474,35 @@ try {
         clipEndSec: 65,
       },
       feedback: 'Swap Synthesizer for Acoustic guitar at 0:23.',
-      requestedModel: GEMINI_HYDROGEN_MODEL,
+      requestedModel: GEMINI_FLASH_LITE_MODEL,
     },
-    (async () => ({
-      modelUsed: GEMINI_HYDROGEN_MODEL,
-      usage: { inputTokens: 800, cachedInputTokens: 0, outputTokens: 120 },
-      text: JSON.stringify({
-        startTime: '0:23',
-        type: 'verse',
-        description: 'Crisp acoustic guitar strumming pairs with tight drum kit hits under centered lead vocals.',
-        instruments: 'Acoustic guitar, Drum kit, Lead vocals',
-        vibe: 'Warm, Steady',
-        melody: '',
-      }),
-    })) as any,
+    (async (req: any) => {
+      capturedRefineModel = String(req?.model ?? '');
+      return {
+        modelUsed: req.model,
+        usage: { inputTokens: 800, cachedInputTokens: 0, outputTokens: 120 },
+        text: JSON.stringify({
+          startTime: '0:23',
+          type: 'verse',
+          description: 'Crisp acoustic guitar strumming pairs with tight drum kit hits under centered lead vocals.',
+          instruments: 'Acoustic guitar, Drum kit, Lead vocals',
+          vibe: 'Warm, Steady',
+          melody: '',
+        }),
+      };
+    }) as any,
   );
 
+  assert.equal(capturedRefineModel, GEMINI_FLASH_LITE_MODEL, 'refineSingleSegment honors non-Neon requestedModel even when GEMINI_PAID_API_KEY is set');
+  const parsedA1 = parseAnnotation(a1Result.text);
   const afterSurgical = parseAnnotation(refined.text);
-  assert.equal(afterSurgical.sections[0].description, parsedBalanced.sections[0].description, 'Neighbor 0 must stay untouched');
-  assert.equal(afterSurgical.sections[2].description, parsedBalanced.sections[2].description, 'Neighbor 2 must stay untouched');
+  assert.equal(afterSurgical.sections[0].description, parsedA1.sections[0].description, 'Neighbor 0 must stay untouched');
+  assert.equal(afterSurgical.sections[2].description, parsedA1.sections[2].description, 'Neighbor 2 must stay untouched');
   assert.equal(afterSurgical.sections[1].startTime, '0:23');
   assert.equal(afterSurgical.sections[1].instruments, 'Acoustic guitar, Drum kit, Lead vocals');
   assert.ok(refined.text.includes('Test Artist'), 'Research citation footer must stay intact');
 
-  console.log('Passed Pure-Gemini swarm orchestration, fallback, Budget mode, Audio Patch Critic, and surgical segment refine checks.');
+  console.log('Passed A1/A2/B1 routing, context cache hint, lint-gated critic, targeted humanizer, and surgical segment refine checks.');
 } finally {
   setSupabaseClientForTests(undefined);
   if (savedEnv.GEMINI_API_KEY === undefined) delete process.env.GEMINI_API_KEY;

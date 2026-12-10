@@ -4,7 +4,6 @@ import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
 import { paidGeminiApiKey } from '../server/apiKeys.js';
 import { requireAdmin, requireSession, session } from '../server/auth.js';
 import { buildEmbeddingSummary, embedText } from '../server/embeddings.js';
-import { getPaidModelPolicy } from '../server/paidModelPolicy.js';
 import {
   finalizeRun,
   getRunById,
@@ -98,11 +97,8 @@ export default async function handler(req: any, res: any) {
   const vocalText = (parsed.globalMetadata.vocal || '').trim().toLowerCase();
   const isVocal = vocalText !== 'n/a' && (Boolean(parsed.globalMetadata.vocalTags?.trim()) || (vocalText !== '' && !/instrumental/.test(vocalText)));
 
-  const policy = await getPaidModelPolicy();
   const headerKey = req.headers?.[GEMINI_KEY_HEADER];
-  const fallbackEmbedKey = (currentUser?.role === 'admin' || policy.enabled) && isGeminiKey(headerKey)
-    ? headerKey
-    : paidGeminiApiKey();
+  const fallbackEmbedKey = isGeminiKey(headerKey) ? headerKey : paidGeminiApiKey();
 
   const embedding = isSupabaseConfigured()
     ? await embedText(buildEmbeddingSummary(parsed), fallbackEmbedKey)

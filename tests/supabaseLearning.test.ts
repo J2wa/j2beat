@@ -263,7 +263,7 @@ try {
   const run1Id = await saveInitialRun({
     trackName: 'Gold Train Track',
     audioDurationSec: 50,
-    swarmMode: 'balanced',
+    swarmMode: 'a1',
     initialAiOutput: initialDraft,
     initialLintReport: {
       score: 82,

@@ -1,5 +1,5 @@
 import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, forwardRef } from 'react';
-import { AudioLines, BookOpen, FolderOpen, Menu, X, LogOut, ShieldCheck } from 'lucide-react';
+import { AudioLines, BookOpen, FolderOpen, Menu, X, LogOut, ShieldCheck, Search } from 'lucide-react';
 
 export function Button({
   children,
@@ -53,10 +53,12 @@ export function Header({
   view,
   onNavigate,
   isAdmin = false,
+  onOpenCommandPalette,
 }: {
   view: View;
   onNavigate: (view: View) => void;
   isAdmin?: boolean;
+  onOpenCommandPalette?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -88,6 +90,20 @@ export function Header({
         className={open ? 'app-navigation is-open' : 'app-navigation'}
         aria-label="Main navigation"
       >
+        {onOpenCommandPalette && (
+          <Button
+            className="nav-cmd-button"
+            aria-label="Open Studio command palette (Cmd/Ctrl+K)"
+            onClick={() => {
+              onOpenCommandPalette();
+              setOpen(false);
+            }}
+          >
+            <Search />
+            <span>Commands</span>
+            <kbd>⌘K</kbd>
+          </Button>
+        )}
         {nav.map(({ id, label, icon: Icon }) => (
           <Button
             key={id}

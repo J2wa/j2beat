@@ -178,17 +178,19 @@ export async function runAudioPatchCritic(
   const hasLowConfidence = segmentConfidence.some(c => c.level === 'low');
 
   const shouldRunAudioCritic =
-    params.swarmMode === 'balanced' || !lintReport.passed || hasLowConfidence;
+    !lintReport.passed || lintReport.score < 96 || hasLowConfidence;
 
   if (!shouldRunAudioCritic || Date.now() + 18000 >= params.deadline) {
     return {
       sections,
       globalMetadata,
       segmentConfidence,
-      markdown,
+      markdown: shouldRunAudioCritic
+        ? serializeAnnotation(sections, globalMetadata, params.research, true)
+        : markdown,
       lintReport,
       patchesApplied,
-      audioQaIncomplete: params.swarmMode === 'balanced',
+      audioQaIncomplete: shouldRunAudioCritic,
       calls,
     };
   }
@@ -247,22 +249,7 @@ export async function runAudioPatchCritic(
     lintReport = lintAnnotation(markdown, params.duration, params.clicheBlocklist);
     audioQaIncomplete = false;
   } catch {
-    // Optional escalation to Neon if available and Hydrogen critic failed with time left.
-    if (geminiKeysForModel(GEMINI_NEON_MODEL).length > 0 && Date.now() + 30000 < params.deadline) {
-      try {
-        const patches = await invokeCritic(GEMINI_NEON_MODEL, 'audio_patch_critic_escalation');
-        const result = applyStructuredPatches(sections, globalMetadata, segmentConfidence, params.duration, patches);
-        sections = result.sections;
-        globalMetadata = result.globalMetadata;
-        segmentConfidence = result.segmentConfidence;
-        patchesApplied.push(...result.applied);
-        markdown = serializeAnnotation(sections, globalMetadata, params.research, false);
-        lintReport = lintAnnotation(markdown, params.duration, params.clicheBlocklist);
-        audioQaIncomplete = false;
-      } catch {
-        audioQaIncomplete = true;
-      }
-    }
+    audioQaIncomplete = true;
   }
 
   return {
