@@ -19,7 +19,7 @@ SOURCE OF TRUTH RULES
 
 WHAT YOU COPY EXACTLY
 - Start Time, Section Type, Instruments, Vibe Tags and Melody for every segment.
-- Every Tags field in the Global Musical Matrix.
+- Every Tags field in the Global Musical Matrix, with numeric BPM omitted from the tempo tags.
 - Song title, Song by, Performing Artists, and Lyrics and Song Structure.
 Copy these character for character, including capitalisation, order and trailing commas. Only normalise spacing.
 
@@ -46,7 +46,7 @@ GLOBAL MUSICAL MATRIX RULES
 ${GOLDEN_GLOBAL_RULES}
 - Answer each prose field directly using the annotator's facts for that field.
 - Harmony, Chords and Key: stay descriptive. Include an exact key or chord progression only when the annotator has supplied it as verified for this recording.
-- Tempo: if the annotator gave a BPM, mark it as approximate.
+- Tempo: describe pace in words and omit numeric BPM, even if the annotator supplied a number.
 - Instrumentation covers the arrangement role of the main parts. Playing Style covers how they are performed. Keep these separate and do not move facts between them.
 - Lyrical Evocation: summarize supplied observations in English for lyrics in any language. When the notes do not give a usable lyrical theme, return "${LYRICS_UNAVAILABLE}" with empty tags. The app can complete the field afterward using verified Google Search sources.
 - Vocal Expression: use only the supplied vocal observations. Never guess gender or identity.

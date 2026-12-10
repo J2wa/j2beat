@@ -58,7 +58,7 @@ OUTPUT FORMAT (return valid JSON ONLY):
     "genreEraSceneTags": "comma-separated tags",
     "genreEraScene": "developed paragraph with concrete arrangement evidence (add inline citations from search if used)",
     "tempoRhythmGrooveTags": "include Tempo bucket (Very Slow/Slow/Mid-tempo/Upbeat/Fast/Very Fast), other groove tags",
-    "tempoRhythmGroove": "explicit tempo class and supported approximate BPM, then explain pulse, accents, subdivisions and interplay",
+    "tempoRhythmGroove": "explicit tempo class in words with no numeric BPM, then explain pulse, accents, subdivisions and interplay",
     "harmonyChordsKeyTags": "",
     "harmonyChordsKey": "",
     "instrumentationTags": "",

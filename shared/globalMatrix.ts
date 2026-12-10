@@ -27,27 +27,49 @@ export function tempoBucketInDescription(description: string) {
   return longerBucketsFirst.find(bucket => mentionsGlobalTag(description, bucket));
 }
 
+const bpmValue = String.raw`\d+(?:\.\d+)?`;
+const bpmUnit = String.raw`(?:b\.?p\.?m\b|beats? per minute\b)`;
+const bpmReading = String.raw`(?:approximately\s+|around\s+|about\s+|roughly\s+|[~≈]\s*)?${bpmValue}(?:\s*[-–—]\s*${bpmValue})?\s*${bpmUnit}`;
+const bpmOnlyTag = new RegExp(String.raw`^(?:\s*${bpmReading}\.?\s*|\s*${bpmValue}\s*)$`, 'i');
+
+function omitNumericBpm(description: string, pace?: string): string {
+  if (bpmOnlyTag.test(description.replace(/\.$/, ''))) return '';
+  if (!new RegExp(bpmReading, 'i').test(description)) return description;
+  // Remove numeric asides and keep the rhythmic observation they qualified.
+  return description
+    .replace(new RegExp(String.raw`^(?:at\s+)?${bpmReading}\s*,\s*([a-z])`, 'i'), (_, first: string) => first.toUpperCase())
+    .replace(new RegExp(String.raw`\s*\(\s*${bpmReading}\.?\s*\)|,\s*${bpmReading},?`, 'gi'), '')
+    .replace(new RegExp(String.raw`\bat\s+${bpmReading}`, 'gi'), pace ? `at ${pace}` : '')
+    .replace(new RegExp(String.raw`\bof\s+${bpmReading}|(?:\babove\s+|\bbelow\s+)?${bpmReading}(?:[-–]\s*)?`, 'gi'), '')
+    .replace(/[ \t]{2,}/g, ' ').replace(/\s+([,.!?])/g, '$1').trim();
+}
+
 export function reconcileGeneratedMatrix(metadata: GlobalMetadata, measuredBpm?: number | null): GlobalMetadata {
   const matrix = { ...metadata };
   const tempoTags = globalTags(matrix.tempoRhythmGrooveTags);
-  const tempo = matrix.tempoRhythmGroove?.trim() ?? '';
-  const statedBpm = Number.parseFloat((tempo + ', ' + tempoTags.join(', ')).match(/\b(\d{2,3}(?:\.\d+)?)\s*bpm\b/i)?.[1] ?? '');
+  const originalTempo = matrix.tempoRhythmGroove?.trim() ?? '';
+  const statedBpm = Number((originalTempo + ', ' + tempoTags.join(', '))
+    .match(new RegExp(String.raw`\b(${bpmValue})\s*${bpmUnit}`, 'i'))?.[1]
+    ?? tempoTags.find(tag => /^\d+(?:\.\d+)?$/.test(tag)));
   const estimate = Number.isFinite(statedBpm) ? statedBpm : measuredBpm;
-  const bpm = typeof estimate === 'number' && Number.isFinite(estimate) && estimate >= 20 && estimate <= 350 ? Math.round(estimate) : null;
-  const bucket = tempoBucketInDescription(tempo) ?? TEMPO_BUCKETS.find(value =>
+  const bucket = tempoBucketInDescription(originalTempo) ?? TEMPO_BUCKETS.find(value =>
     tempoTags.some(tag => words(tag) === words(value)),
-  ) ?? (bpm !== null ? bpmToTempoBucket(bpm) : undefined);
+  ) ?? (typeof estimate === 'number' && estimate >= 20 && estimate <= 350 ? bpmToTempoBucket(estimate) : undefined);
+  const pace = bucket === 'Upbeat' ? 'an upbeat pace' : bucket ? `a ${bucket.toLowerCase()} pace` : undefined;
+  const tempo = omitNumericBpm(originalTempo, pace);
 
-  if (bucket && (!tempoBucketInDescription(tempo) || (bpm !== null && !/\bbpm\b/i.test(tempo)))) {
-    const pace = bucket === 'Upbeat' ? 'an upbeat pace' : `a ${bucket.toLowerCase()} pace`;
-    matrix.tempoRhythmGroove = `The track moves at ${pace}${bpm === null || /\bbpm\b/i.test(tempo) ? '' : `, approximately ${bpm} BPM`}.${tempo ? ` ${tempo}` : ''}`;
+  if (bucket && !tempoBucketInDescription(tempo)) {
+    matrix.tempoRhythmGroove = `The track moves at ${pace}.${tempo ? ` ${tempo}` : ''}`;
   } else if (!bucket && !/\btempo\b/i.test(tempo)) {
     matrix.tempoRhythmGroove = `The overall tempo could not be established.${tempo ? ` ${tempo}` : ''}`;
+  } else {
+    matrix.tempoRhythmGroove = tempo;
   }
-  if (bucket) {
-    matrix.tempoRhythmGrooveTags = [bucket, ...tempoTags.filter(tag =>
-      !TEMPO_BUCKETS.some(value => words(tag) === words(value)),
-    )].join(', ');
+  if (bucket || matrix.tempoRhythmGrooveTags !== undefined) {
+    matrix.tempoRhythmGrooveTags = [
+      ...(bucket ? [bucket] : []),
+      ...tempoTags.filter(tag => !bpmOnlyTag.test(tag) && !TEMPO_BUCKETS.some(value => words(tag) === words(value))),
+    ].join(', ');
   }
 
   for (const { tagKey, descriptionKey } of GLOBAL_MATRIX_FIELDS) {

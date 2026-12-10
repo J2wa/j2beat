@@ -226,7 +226,7 @@ export function lintAnnotation(
   const gm = parsed.globalMetadata;
   const tempo = gm.tempoRhythmGroove ?? '';
   if ((gm.tempoRhythmGrooveTags || tempo) && !tempoBucketInDescription(tempo) && !/\btempo could not be established\b/i.test(tempo)) {
-    issues.push({ severity: 'warning', code: 'MISSING_TEMPO_BUCKET', field: 'Tempo, Rhythm & Groove', message: `State the supported tempo in the description (${TEMPO_BUCKETS.join(', ')}) and add an approximate BPM when available.` });
+    issues.push({ severity: 'warning', code: 'MISSING_TEMPO_BUCKET', field: 'Tempo, Rhythm & Groove', message: `State the supported tempo in the description (${TEMPO_BUCKETS.join(', ')}) and describe how the rhythm creates the groove.` });
   }
   if (GENDER_PATTERN.test(`${gm.vocalTags ?? ''} ${gm.vocal ?? ''}`)) {
     issues.push({ severity: 'warning', code: 'VOCAL_GENDER_GUESS', field: 'Vocal Expression', message: 'Describe vocal register, timbre, and delivery without guessing gender.' });

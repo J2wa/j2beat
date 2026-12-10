@@ -1,8 +1,9 @@
+import { reconcileGeneratedMatrix, globalTags } from './globalMatrix.js';
 import { GLOBAL_VOCAL_PARTS_RULE, LYRICAL_LISTENING_RULE, LYRICS_UNAVAILABLE, TEMPO_BUCKETS, isLyricsUnavailable } from './goldenAnnotation.js';
 
 export const GLOBAL_SUGGESTION_FIELDS = {
   genreEraScene: 'A plausible broad genre and the audible features that support it. Era and cultural scene require reliable context unavailable in this listening-only pass.',
-  tempoRhythmGroove: `Describe pace, pulse, accents, and how the parts create the groove. State the supported tempo bucket in the description and tags: ${TEMPO_BUCKETS.join(' / ')}. Mark any BPM as approximate.`,
+  tempoRhythmGroove: `Describe pace, pulse, accents, and how the parts create the groove. State the supported tempo bucket in the description and tags: ${TEMPO_BUCKETS.join(' / ')}. Omit numeric BPM from the notes and tags.`,
   harmonyChordsKey: 'Tonal color, chord movement, stability, or tension and release. Exact keys or progressions require reliable confirmation.',
   instrumentation: `Recognizable sound sources and their roles across the arrangement. ${GLOBAL_VOCAL_PARTS_RULE}`,
   playingStyle: 'Audible techniques and articulation, tied to the instruments or voices that use them.',
@@ -40,7 +41,12 @@ export function parseGlobalSuggestions(text: string): GlobalSuggestions {
       const tag = item.trim();
       if (tag && tag.length <= 60 && !/[,\r\n]/.test(tag) && !tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
     }
-    suggestions[field] = {notes, tags: [...tags.values()]};
+    if (field === 'tempoRhythmGroove') {
+      const tempo = reconcileGeneratedMatrix({tempoRhythmGroove: notes, tempoRhythmGrooveTags: [...tags.values()].join(', ')});
+      suggestions[field] = {notes: tempo.tempoRhythmGroove ?? '', tags: globalTags(tempo.tempoRhythmGrooveTags)};
+    } else {
+      suggestions[field] = {notes, tags: [...tags.values()]};
+    }
   }
   if (Object.keys(raw).length && !Object.keys(suggestions).length) throw Error('No readable whole-song suggestions');
   return suggestions;

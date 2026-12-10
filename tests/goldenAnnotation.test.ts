@@ -11,7 +11,9 @@ for (const prompt of [SYSTEM_PROMPT, MANUAL_MODE_PROMPT]) {
   assert.match(prompt, /Start at 0:00 even if the music enters later/);
   assert.match(prompt, /Always label the final timeline row Outro/);
   assert.match(prompt, /describe how the recording actually ends/);
-  assert.match(prompt, /three to five complete sentences/);
+  assert.match(prompt, /Aim for one or two sentences when enough/);
+  assert.match(prompt, /three to five complete sentences when a shorter summary would lose important, track-specific observations/);
+  assert.match(prompt, /Omit numeric BPM from both the description and tags/);
   assert.match(prompt, /Every tag must be explicitly named and explained/);
   assert.match(prompt, /male-sounding lead vocals, female-sounding lead vocals/);
   assert.match(prompt, /without guessing gender or identity/);
@@ -39,7 +41,21 @@ const parsed = parseAnnotation(completed);
 assert.deepEqual(parsed.sections.map(section => [section.startTime, section.type]), [['0:00', 'verse'], ['0:27', 'outro']]);
 assert.equal(parsed.sections.at(-1)?.description, 'The last word cuts off sharply.');
 assert.equal(parsed.globalMetadata.tempoRhythmGrooveTags, 'Mid-tempo, Steady');
-assert.match(parsed.globalMetadata.tempoRhythmGroove!, /mid-tempo pace, approximately 102 BPM/);
+assert.equal(parsed.globalMetadata.tempoRhythmGroove, 'The track moves at a mid-tempo pace. The bass and kick maintain a steady pulse.');
+assert.deepEqual(reconcileGeneratedMatrix({
+  tempoRhythmGroove: 'At about 120 BPM, the kick and bass keep a steady pulse with accents on beats 2 and 4.',
+  tempoRhythmGrooveTags: '120 BPM, 120, Steady',
+}), {
+  tempoRhythmGroove: 'The track moves at an upbeat pace. The kick and bass keep a steady pulse with accents on beats 2 and 4.',
+  tempoRhythmGrooveTags: 'Upbeat, Steady',
+});
+assert.equal(reconcileGeneratedMatrix({
+  tempoRhythmGroove: 'The bass settles into a mid-tempo groove (90 beats per minute).',
+}).tempoRhythmGroove, 'The bass settles into a mid-tempo groove.');
+assert.equal(reconcileGeneratedMatrix({
+  tempoRhythmGroove: 'The kick and bass lock in at 90 BPM.',
+}).tempoRhythmGroove, 'The kick and bass lock in at a mid-tempo pace.');
+assert.equal(reconcileGeneratedMatrix({tempoRhythmGroove: '92 BPM.'}).tempoRhythmGroove, 'The track moves at a mid-tempo pace.');
 assert.equal(parsed.globalMetadata.instrumentationTags, 'Male-sounding lead vocals, Female-sounding backing vocals');
 assert.equal(parsed.globalMetadata.lyrics, 'The singer considers the cost of leaving home. [1](<https://example.test/song>)');
 assert.equal(parsed.globalMetadata.songTitle, 'Test track');

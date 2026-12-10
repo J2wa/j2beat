@@ -37,6 +37,13 @@ const cleanedWholeSong = {
   instrumentation: {notes: 'Bass supports the picked line.', tags: []},
 };
 assert.deepEqual(parseGlobalSuggestions(wholeSong), cleanedWholeSong);
+assert.deepEqual(parseGlobalSuggestions(JSON.stringify({suggestions: {tempoRhythmGroove: {
+  notes: 'At 120 BPM, the kick keeps a steady pulse.',
+  tags: ['120 BPM', 'Steady'],
+}}})), {tempoRhythmGroove: {
+  notes: 'The track moves at an upbeat pace. The kick keeps a steady pulse.',
+  tags: ['Upbeat', 'Steady'],
+}});
 assert.deepEqual(parseGlobalSuggestions('{"suggestions":{"lyrics":{"notes":"lyrics unavailable.","tags":["Heartbreak"]}}}'),
   {lyrics: {notes: 'Lyrics unavailable', tags: []}});
 assert.deepEqual(parseGlobalSuggestions('{"suggestions":{}}'), {});

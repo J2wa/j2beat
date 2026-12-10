@@ -13,7 +13,7 @@ const sectionChecks = [
 
 const globalChecks = [
   ['Genre, Era & Scene', 'Name the genre or subgenre and point to the musical evidence for it. Add the original release era and relevant cultural scene when you can support them. Scene describes the music community, such as disco or hip-hop. Save the possible listening environment for Setting.'],
-  ['Tempo, Rhythm & Groove', `State the supported tempo category in the description as well as the tags. Choose from ${TEMPO_BUCKETS.join(', ')} and include approximate BPM when supported. Explain how the beat, accents, and interaction between parts create the groove.`],
+  ['Tempo, Rhythm & Groove', `State the supported tempo category in the description as well as the tags. Choose from ${TEMPO_BUCKETS.join(', ')} and omit numeric BPM from the description and tags. Explain how the beat, accents, and interaction between parts create the groove.`],
   ['Harmony, Chords & Key', 'Describe the harmonic color and how the chords move. Name an exact key or progression only when it is established. Otherwise describe a supported major or minor feel, or leave the tonal center uncertain.'],
   ['Instrumentation', 'Explain each tagged part’s role in the arrangement. Identify male-sounding and female-sounding vocal parts separately when clear, and explain what each part contributes. Use vocal roles when the distinction is unclear.'],
   ['Playing Style', 'Describe how the parts are played, such as legato strings, palm-muted guitar, or slapped bass. Keep the focus on performance techniques you can hear.'],
@@ -63,6 +63,7 @@ export function AnnotationGuidelines({onOpenStudio}: {onOpenStudio: () => void})
           <strong>Example narrative</strong> — The acoustic guitar fingerpicks a rising figure beneath the lead vocal. A shaker enters on the backbeat, giving the passage a steadier pulse.
         </p>
         <h3 className="font-semibold">Whole-song requirements</h3>
+        <p>Summarize each field in one or two sentences when enough. Add more only to keep distinct details that fit the recording.</p>
         <ReferenceList items={globalChecks} />
         <h3 className="mt-3 font-semibold">Before you submit</h3>
         <ul className="muted mt-2 list-disc space-y-1 pl-5">

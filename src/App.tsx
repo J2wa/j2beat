@@ -2274,7 +2274,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                               descLabel: "Tempo, Rhythm & Groove *",
                               tagPlaceholder: "Examples: mid-tempo, steady, swing, bouncy, offbeat accents (comma-separated)",
                               descPlaceholder: "Describe the tempo, rhythmic feel, and groove elements in detail...",
-                              help: "State the tempo category in the description and add approximate BPM when supported. Explain the beat, accents, and how the bass and drums work together."
+                              help: "State the tempo category in words and omit numeric BPM. Explain the beat, accents, and how the bass and drums work together."
                             },
                             {
                               id: "harmonyChordsKey",
