@@ -8,7 +8,13 @@ export const GLOBAL_MATRIX_FIELDS = GLOBAL_FIELDS.flatMap(([tagKey], index) => {
 });
 
 export function globalTags(value = ''): string[] {
-  return value.split(',').map(tag => tag.trim()).filter(tag => tag && !/^(?:none|n\/a)$/i.test(tag));
+  const seen = new Set<string>();
+  return value.split(',').map(tag => tag.trim()).filter(tag => {
+    const key = words(tag);
+    if (!key || /^(?:none|n\/a)$/i.test(tag) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function words(value: string): string {
@@ -18,7 +24,11 @@ function words(value: string): string {
 export function mentionsGlobalTag(description: string, tag: string): boolean {
   const phrase = words(tag);
   const prose = words(description.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1'));
-  return !!phrase && ` ${prose} `.includes(` ${phrase} `);
+  if (!phrase) return false;
+  if (` ${prose} `.includes(` ${phrase} `)) return true;
+  const plural = /[a-z]{4,}s$/.test(phrase) && !/(?:ss|us|is)$/.test(phrase);
+  const alternate = plural ? phrase.slice(0, -1) : phrase + 's';
+  return ` ${prose} `.includes(` ${alternate} `);
 }
 
 const longerBucketsFirst = [...TEMPO_BUCKETS].sort((a, b) => b.length - a.length);
@@ -73,11 +83,22 @@ export function reconcileGeneratedMatrix(metadata: GlobalMetadata, measuredBpm?:
   }
 
   for (const { tagKey, descriptionKey } of GLOBAL_MATRIX_FIELDS) {
-    if (matrix[tagKey] === undefined) continue;
     const description = matrix[descriptionKey] ?? '';
+    const qualifiedVocals = descriptionKey === 'instrumentation'
+      ? [...description.matchAll(/\b((?:fe)?male)[ -]sounding ((?:lead|backing|background|rap|spoken|harmony) vocals?)\b/gi)]
+          .filter(match => !/\b(?:no|without|possibly|perhaps|unclear if)\s*$/i.test(description.slice(0, match.index)))
+      : [];
+    if (matrix[tagKey] === undefined && !qualifiedVocals.length) continue;
+    const tags = globalTags(matrix[tagKey]).filter(tag => mentionsGlobalTag(description, tag) &&
+      !qualifiedVocals.some(([, , role]) => words(role).replace(/s$/, '') === words(tag).replace(/s$/, '')));
+    for (const [label] of qualifiedVocals) {
+      if (!tags.some(tag => words(tag).replace(/s$/, '') === words(label).replace(/s$/, ''))) {
+        tags.push(label[0].toUpperCase() + label.slice(1));
+      }
+    }
     matrix[tagKey] = /^N\/A\.?$/i.test(description.trim()) || isLyricsUnavailable(description)
       ? ''
-      : globalTags(matrix[tagKey]).filter(tag => mentionsGlobalTag(description, tag)).join(', ');
+      : globalTags(tags.join(', ')).join(', ');
   }
   return matrix;
 }

@@ -6,6 +6,8 @@ import { DEFAULT_MODEL, type ModelId } from '../shared/models.js';
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { parseAnnotation } from '../shared/annotationParser.js';
+import { timestampSeconds } from '../shared/manualSegments.js';
 import { generateMusicAnnotation } from "./musicPipeline.js";
 import { SYSTEM_PROMPT } from "../src/constants.js";
 import { KNOWLEDGE_BASE } from "../src/knowledgeBase.js";
@@ -77,7 +79,8 @@ export async function refineAnnotation(
   creativeGuidance: string = "",
   audioDuration: number = 0,
   model: ModelId = DEFAULT_MODEL,
-  songHint: string = ""
+  songHint: string = "",
+  preserveSectionStarts = false,
 ): Promise<string> {
   const base64Data = audioFile.data;
   const mimeType = audioFile.type;
@@ -85,6 +88,9 @@ export async function refineAnnotation(
   const wholeDuration = audioDuration > 0 ? Math.floor(audioDuration) : 0;
   const durationStr = wholeDuration ? `${Math.floor(wholeDuration / 60)}:${(wholeDuration % 60).toString().padStart(2, "0")}` : "";
 
+  const fixedStarts = preserveSectionStarts
+    ? parseAnnotation(previousResult).sections.map(section => timestampSeconds(section.startTime))
+    : undefined;
   const response = await generateMusicAnnotation({
     model,
     contents: [
@@ -108,7 +114,7 @@ export async function refineAnnotation(
     config: {
       systemInstruction: annotationInstruction(isSimplified, isHighAccuracy),
     },
-  }, wholeDuration);
+  }, wholeDuration, undefined, undefined, fixedStarts);
 
   if (!response.text?.trim()) throw new Error("Empty refinement response");
   return response.text;

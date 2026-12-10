@@ -47,7 +47,7 @@ export async function suggestGlobalMusic(audio: {data: string; type: string}, du
 Apply this wording guidance to the "notes" for each field:
 ${PLAIN_MUSIC_PROSE}
 ${GLOBAL_MATRIX_PROSE_RULE}
-Give up to five short, optional "tags" per field. Omit a key if you cannot give a supported answer. Use an empty suggestions object if no field can be answered. Return only JSON in this form: {"suggestions":{"playingStyle":{"notes":"The acoustic guitar picks single notes in the verse and strums chords in the chorus.","tags":["Picking","Strumming"]}}}.
+Give at least two distinct short tags when supported and include additional tags for other supported traits. Omit a key if you cannot give a supported answer. Use an empty suggestions object if no field can be answered. Return only JSON in this form: {"suggestions":{"playingStyle":{"notes":"The acoustic guitar picks single notes in the verse and strums chords in the chorus.","tags":["Picking","Strumming"]}}}.
 Fields:
 ${fields}`;
   try {

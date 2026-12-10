@@ -16,6 +16,7 @@ import type { AcousticFingerprint, LibraryRunSummary, SwarmRunMeta } from '../sh
 import { applyAllSafeLintFixes, applySingleLintFix, describeLintFix } from './utils/lintAutoFix';
 import { buildAnnotationComparison, rollbackGlobalFieldFromBaseline, rollbackSegmentFromBaseline } from './utils/wordDiff';
 import { appendTechniqueToDescription } from './utils/instrumentSearch';
+import { applyScopedRevision, SCOPED_REVISIONS, type RevisionScope } from './utils/scopedRevision';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -817,8 +818,10 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     }
   }, [commitAnnotationChange, currentRunId, result]);
 
-  const handleRefine = async () => {
-    if (!file || !result || !userFeedback.trim() || isProcessing || isRefining || isHumanizing || isSurgicalBusy) return;
+  const handleRefine = useCallback(async (scope?: RevisionScope) => {
+    const scoped = scope ? SCOPED_REVISIONS[scope] : undefined;
+    const instruction = scoped?.instruction ?? userFeedback.trim();
+    if (!file || !result || !instruction || isProcessing || isRefining || isHumanizing || isSurgicalBusy || importing || isFinalizing) return;
     if (credits < REFINE_COST) {
       setError("Insufficient credits. You need 5 credits for refinement.");
       return;
@@ -833,29 +836,35 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       const draft = await refineAnnotation(
         file,
         result,
-        userFeedback,
+        instruction,
         isSimplified,
         isHighAccuracy,
         creativeGuidance,
         duration,
         writingModel,
+        scope === 'sections',
       );
-      saveAnnotation(draft, file, duration); // Keep a completed draft if the page closes during the wording pass.
-      setAnalysisStage("Humanizing wording");
-      const polished = await automaticallyHumanize(draft,writingModel);
-      const refinedAnnotation = polished.text;
-      setHumanizationNotice(polished.notice);
+      let refinedAnnotation: string;
+      if (scope) {
+        refinedAnnotation = applyScopedRevision(beforeText, draft, scope);
+      } else {
+        saveAnnotation(draft, file, duration); // Keep a completed draft if the page closes during the wording pass.
+        setAnalysisStage("Humanizing wording");
+        const polished = await automaticallyHumanize(draft, writingModel);
+        refinedAnnotation = polished.text;
+        setHumanizationNotice(polished.notice);
+      }
       setCredits((prev) => prev - REFINE_COST);
-      commitAnnotationChange(refinedAnnotation, "Full refine");
+      commitAnnotationChange(refinedAnnotation, scoped?.label ?? "Full refine");
       void logRevision({
         runId: currentRunId,
         revisionType: "full_refine",
-        instruction: userFeedback,
+        instruction,
         beforeText,
         afterText: refinedAnnotation,
         accepted: true,
       });
-      setUserFeedback("");
+      if (!scope) setUserFeedback("");
       playNotificationSound();
     } catch (err) {
       console.error(err);
@@ -863,7 +872,9 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     } finally {
       setIsRefining(false);
     }
-  };
+  }, [REFINE_COST, commitAnnotationChange, creativeGuidance, credits, currentRunId, duration, file, importing,
+      isFinalizing, isHighAccuracy, isHumanizing, isProcessing, isRefining, isSimplified, isSurgicalBusy,
+      result, saveAnnotation, userFeedback, writingModel]);
 
   const handleSurgicalRefine = async (idx: number) => {
     if (!result || !surgicalFeedback.trim() || isSurgicalBusy || isProcessing || isRefining || isHumanizing) return;
@@ -1346,10 +1357,12 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         <h2 className="text-xs uppercase tracking-wide text-accent font-bold mb-0">
           Global Musical Matrix
         </h2>
-        <CopyBadge onCopyError={setError}
-          text={JSON.stringify(globalMetadata, null, 2)}
-          label="Copy JSON"
-        />
+        <div className="section-actions">
+          <Button type="button" disabled={revisionBusy || !file} title={`Uses ${REFINE_COST} credits`} onClick={() => void handleRefine('matrix')}>
+            {SCOPED_REVISIONS.matrix.label}
+          </Button>
+          <CopyBadge onCopyError={setError} text={JSON.stringify(globalMetadata, null, 2)} label="Copy JSON" />
+        </div>
       </div>
 
       <div className="matrix-grid">
@@ -1485,7 +1498,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         )}
       </div>
     </div>
-  ) : null, [result, isEditing, globalMetadata, proseFields, writingModel, revisionBusy, applyWordingResult]);
+  ) : null, [result, isEditing, globalMetadata, proseFields, writingModel, revisionBusy, applyWordingResult, file, handleRefine, REFINE_COST]);
 
   const timelineView = useMemo(() => result && !isEditing && (
     sections.length > 0 && (
@@ -1495,6 +1508,9 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
             Timeline Segmentation
           </h2>
           <div className="section-actions">
+            <Button type="button" disabled={revisionBusy || !file} title={`Uses ${REFINE_COST} credits`} onClick={() => void handleRefine('sections')}>
+              {SCOPED_REVISIONS.sections.label}
+            </Button>
             <CopyBadge onCopyError={setError}
               text={sections
                 .map(
@@ -1796,7 +1812,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   ), [result, isEditing, sections, duration, activeSegment?.index, playingSegmentIndex, quickTagsIdx, isPlaying, audioUrl,
       seekAndPlaySegment, proseFields, writingModel, revisionBusy, applyWordingResult,
       swarmMeta, surgicalIndex, surgicalFeedback, isSurgicalBusy, file, globalMetadata,
-      research, audioQaIncomplete, commitAnnotationChange, handleToggleSegmentInstrument, handleInsertTechniqueNote, launchClipRefineForSegment, currentTime]);
+      research, audioQaIncomplete, commitAnnotationChange, handleToggleSegmentInstrument, handleInsertTechniqueNote, launchClipRefineForSegment, currentTime, handleRefine, REFINE_COST]);
 
   const currentStage = stageIndexForMessage(analysisStage);
   const uploadPercent = analysisStage.match(/Uploading audio.*?(\d+)%/)?.[1];
@@ -2688,7 +2704,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                               />
                               <div className="correction-actions">
                                 <Button
-                                  onClick={handleRefine}
+                                  onClick={() => void handleRefine()}
                                   disabled={!userFeedback.trim() || isRefining || isProcessing || isHumanizing}
                                   className={cn(
                                     "py-2 px-4 rounded text-sm font-bold uppercase tracking-widest transition-all h-8 flex items-center gap-2",

@@ -222,6 +222,7 @@ export async function runSwarmAnnotation(
       const proseFields = musicProseFields(finalText);
       const flaggedIds = new Set<string>();
       for (const issue of critic.lintReport.issues) {
+        if (issue.code === 'FEW_GLOBAL_TAGS') continue;
         if (typeof issue.segmentIndex === 'number') {
           const prefix = `Section ${issue.segmentIndex + 1}:`;
           const match = proseFields.find(field => field.label.startsWith(prefix));

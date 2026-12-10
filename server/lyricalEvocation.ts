@@ -1,6 +1,6 @@
 import { parseAnnotation, type GlobalMetadata } from '../shared/annotationParser.js';
 import { hasLyricalTheme, LYRICS_UNAVAILABLE } from '../shared/goldenAnnotation.js';
-import { updateGlobalAnnotationFields } from '../shared/globalMatrix.js';
+import { globalTags, mentionsGlobalTag, updateGlobalAnnotationFields } from '../shared/globalMatrix.js';
 import type { ResearchReport } from '../shared/research.js';
 
 type LyricFields = Pick<GlobalMetadata, 'lyrics' | 'lyricsTags'>;
@@ -17,7 +17,12 @@ export function resolveLyricalEvocation(draft: LyricFields, evidence: LyricEvide
     return { lyrics: 'N/A', lyricsTags: '' };
   }
   const groundedTheme = research?.status === 'grounded' ? research.lyricalTheme : undefined;
-  if (groundedTheme && !hasLyricalTheme(heard?.lyrics)) return { lyrics: groundedTheme, lyricsTags: '' };
+  if (groundedTheme && !hasLyricalTheme(heard?.lyrics)) {
+    return {
+      lyrics: groundedTheme,
+      lyricsTags: globalTags(draft.lyricsTags).filter(tag => mentionsGlobalTag(groundedTheme, tag)).join(', '),
+    };
+  }
   if (hasLyricalTheme(draft.lyrics) && (evidence.allowDraftWithoutEvidence !== false || hasLyricalTheme(heard?.lyrics))) {
     return { lyrics: draft.lyrics, lyricsTags: draft.lyricsTags };
   }

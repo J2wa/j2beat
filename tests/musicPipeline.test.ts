@@ -170,3 +170,17 @@ await assert.rejects(generateMusicAnnotation(neonRequest, 20, async (input) => {
   throw new AnalysisError('AI_TIMEOUT',504,'Provider deadline expired');
 },noResearch), /Gemini 4 Neon timed out while writing the annotation/);
 console.log('Passed Neon listening and writing deadlines, optional-stage limits, and stage-specific timeout messages.');
+
+let lockedAttempts = 0;
+const lockedRevision = await generateMusicAnnotation(request, 85, async input => {
+  assert.match(input.config.systemInstruction, /LOCKED SECTION STARTS in seconds: 0, 70/);
+  assert.ok(input.contents[0].parts.some((part: {inlineData?: unknown}) => part.inlineData));
+  lockedAttempts++;
+  return {text: lockedAttempts === 1
+    ? 'Timeline Sections\n- **Start Time:** 0:00\n- **Start Time:** 1:00'
+    : 'Timeline Sections\n- **Start Time:** 0:00\n- **Start Time:** 1:10'};
+}, async () => {
+  assert.fail('Section description revision should use the audio without researching the song');
+}, [0, 70]);
+assert.equal(lockedAttempts, 2);
+assert.match(lockedRevision.text, /Start Time:\*\* 1:10/);

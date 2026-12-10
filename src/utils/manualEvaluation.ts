@@ -1,7 +1,7 @@
 import { displayTimestamp, timestampSeconds } from '../../shared/manualSegments';
 import { splitResearch } from '../../shared/research';
 import { hasLyricalTheme, LYRICS_UNAVAILABLE, isLyricsUnavailable } from '../../shared/goldenAnnotation';
-import { reconcileGeneratedMatrix } from '../../shared/globalMatrix';
+import { globalTags, reconcileGeneratedMatrix } from '../../shared/globalMatrix';
 import { OUTRO_LABEL } from '../../shared/annotationSections';
 import { isSectionUnsure, parseAnnotation, serializeAnnotation, type GlobalMetadata } from './annotationForm';
 
@@ -103,6 +103,7 @@ export function prepareManualDraft(text: string, sheet: ManualSheet, useAudio: b
   };
   for (const question of QUESTIONS) {
     const instrumental = sheet.song.instrumental && question.group === 1;
+    const combinedTags = globalTags([sheet.tags[question.key], globalMetadata[question.tagKey]].filter(Boolean).join(', ')).join(', ');
     if (instrumental) {
       globalMetadata[question.key] = 'N/A';
       globalMetadata[question.tagKey] = '';
@@ -112,16 +113,16 @@ export function prepareManualDraft(text: string, sheet: ManualSheet, useAudio: b
       const fromSearch = research?.status === 'grounded' ? research.lyricalTheme : undefined;
       if (!hasNotes && fromSearch) {
         globalMetadata.lyrics = fromSearch;
-        globalMetadata.lyricsTags = '';
+        globalMetadata.lyricsTags = combinedTags;
       } else if (hasNotes || useAudio && hasLyricalTheme(globalMetadata.lyrics)) {
         if (!hasLyricalTheme(globalMetadata.lyrics)) globalMetadata.lyrics = notes;
-        globalMetadata.lyricsTags = sheet.tags.lyrics?.trim() || (useAudio ? globalMetadata.lyricsTags : '');
+        globalMetadata.lyricsTags = combinedTags;
       } else {
         globalMetadata.lyrics = useAudio && globalMetadata.lyrics === 'N/A' ? 'N/A' : LYRICS_UNAVAILABLE;
         globalMetadata.lyricsTags = '';
       }
     } else {
-      if (!useAudio || sheet.tags[question.key]?.trim()) globalMetadata[question.tagKey] = sheet.tags[question.key] ?? '';
+      globalMetadata[question.tagKey] = combinedTags;
       if ((!useAudio && !sheet.notes[question.label]?.trim()) || !globalMetadata[question.key]?.trim()) {
         globalMetadata[question.key] = missing(question.prompt);
       }

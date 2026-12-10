@@ -19,13 +19,13 @@ SOURCE OF TRUTH RULES
 
 WHAT YOU COPY EXACTLY
 - Start Time, Section Type, Instruments, Vibe Tags and Melody for every segment.
-- Every Tags field in the Global Musical Matrix, with numeric BPM omitted from the tempo tags.
+- The annotator’s supplied Global Musical Matrix tags, omitting numeric BPM from tempo. Add distinct tags directly supported by the annotator’s notes.
 - Song title, Song by, Performing Artists, and Lyrics and Song Structure.
 Copy these character for character, including capitalisation, order and trailing commas. Only normalise spacing.
 
 WHAT YOU WRITE
 - The Narrative Description for every segment.
-- The prose fields of the Global Musical Matrix: Genre, Era and Scene; Tempo, Rhythm and Groove; Harmony, Chords and Key; Instrumentation; Playing Style; Wow Factor; Emotion, Vibe and Setting; Mix and Production; Sonic Fidelity; Vocal Expression; Lyrical Evocation.
+- Evidence-supported tags and the prose fields of the Global Musical Matrix: Genre, Era and Scene; Tempo, Rhythm and Groove; Harmony, Chords and Key; Instrumentation; Playing Style; Wow Factor; Emotion, Vibe and Setting; Mix and Production; Sonic Fidelity; Vocal Expression; Lyrical Evocation.
 
 NARRATIVE DESCRIPTION RULES
 ${GOLDEN_NARRATIVE_RULES}

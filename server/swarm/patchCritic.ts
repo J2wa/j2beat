@@ -181,7 +181,7 @@ export async function runAudioPatchCritic(
 
   const shouldRunAudioCritic =
     !lintReport.passed || lintReport.score < 96 || hasLowConfidence ||
-    lintReport.issues.some(issue => issue.code === 'GLOBAL_TAG_NOT_EXPLAINED' || issue.code === 'MISSING_TEMPO_BUCKET');
+    lintReport.issues.some(issue => issue.code === 'GLOBAL_TAG_NOT_EXPLAINED' || issue.code === 'FEW_GLOBAL_TAGS' || issue.code === 'MISSING_TEMPO_BUCKET');
 
   if (!shouldRunAudioCritic || Date.now() + 18000 >= params.deadline) {
     return {

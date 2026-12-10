@@ -14,6 +14,7 @@ for (const prompt of [SYSTEM_PROMPT, MANUAL_MODE_PROMPT]) {
   assert.match(prompt, /Aim for one or two sentences when enough/);
   assert.match(prompt, /three to five complete sentences when a shorter summary would lose important, track-specific observations/);
   assert.match(prompt, /Omit numeric BPM from both the description and tags/);
+  assert.match(prompt, /Include at least two distinct tags for every applicable field/);
   assert.match(prompt, /Every tag must be explicitly named and explained/);
   assert.match(prompt, /male-sounding lead vocals, female-sounding lead vocals/);
   assert.match(prompt, /without guessing gender or identity/);
@@ -62,4 +63,13 @@ assert.equal(parsed.globalMetadata.songTitle, 'Test track');
 assert.equal(finishGeneratedAnnotation(completed, 102), completed);
 assert.equal(reconcileGeneratedMatrix({tempoRhythmGroove:'The phrasing is unmetered.'}).tempoRhythmGroove, 'The overall tempo could not be established. The phrasing is unmetered.');
 assert.equal(reconcileGeneratedMatrix({tempoRhythmGroove:'The very slow pulse leaves room for long guitar notes.', tempoRhythmGrooveTags:'Slow, Very Slow'}).tempoRhythmGrooveTags, 'Very Slow');
+const audibleParts = reconcileGeneratedMatrix({
+  instrumentation: 'Female-sounding lead vocals carry the verse over acoustic guitars. Male-sounding backing vocals answer the chorus hook.',
+  instrumentationTags: 'Lead vocals, Backing vocals, Acoustic guitar, acoustic guitar, Choir',
+});
+assert.equal(audibleParts.instrumentationTags, 'Acoustic guitar, Female-sounding lead vocals, Male-sounding backing vocals');
+assert.equal(reconcileGeneratedMatrix({
+  instrumentation: 'The lead vocals sound heavily processed.',
+  instrumentationTags: 'Lead vocals',
+}).instrumentationTags, 'Lead vocals');
 console.log('Passed 47-label vocabulary, and shared Golden Annotation prompt rules.');

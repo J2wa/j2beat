@@ -63,7 +63,7 @@ export function AnnotationGuidelines({onOpenStudio}: {onOpenStudio: () => void})
           <strong>Example narrative</strong> — The acoustic guitar fingerpicks a rising figure beneath the lead vocal. A shaker enters on the backbeat, giving the passage a steadier pulse.
         </p>
         <h3 className="font-semibold">Whole-song requirements</h3>
-        <p>Summarize each field in one or two sentences when enough. Add more only to keep distinct details that fit the recording.</p>
+        <p>Summarize each field in one or two sentences when enough. Include at least two distinct tags when supported, and add more if other details fit the recording.</p>
         <ReferenceList items={globalChecks} />
         <h3 className="mt-3 font-semibold">Before you submit</h3>
         <ul className="muted mt-2 list-disc space-y-1 pl-5">
