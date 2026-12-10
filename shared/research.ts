@@ -2,6 +2,7 @@ export interface ResearchReport {
   status: 'grounded' | 'unverified' | 'unavailable';
   message: string;
   summary: string;
+  lyricalTheme?: string;
   sources: { id: number; title: string; url: string }[];
   queries: string[];
   searchEntryPoint?: string;
@@ -27,6 +28,7 @@ export function splitResearch(text: string): { annotation: string; research?: Re
     if (!['grounded', 'unverified', 'unavailable'].includes(data.status) || typeof data.message !== 'string' || typeof data.summary !== 'string' || !Array.isArray(data.sources) || !Array.isArray(data.queries)) return { annotation };
     return { annotation, audioQaIncomplete: data.audioQaIncomplete === true, research: {
       status: data.status, message: data.message.slice(0, 1000), summary: data.summary.slice(0, 20000),
+      ...(data.status === 'grounded' && typeof data.lyricalTheme === 'string' ? { lyricalTheme: data.lyricalTheme.slice(0, 2000) } : {}),
       sources: data.sources.filter((s: any) => s && Number.isInteger(s.id) && typeof s.title === 'string' && safeSourceUrl(s.url)).slice(0, 30),
       queries: data.queries.filter((q: unknown) => typeof q === 'string').slice(0, 20),
       searchEntryPoint: typeof data.searchEntryPoint === 'string' ? data.searchEntryPoint.slice(0, 60000) : undefined,

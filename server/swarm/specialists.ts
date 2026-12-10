@@ -1,5 +1,5 @@
 import { SECTION_NAMING_RULES } from '../../shared/annotationSections.js';
-import { LYRICS_UNAVAILABLE, LYRICAL_EVOCATION_RULE } from '../../shared/goldenAnnotation.js';
+import { LYRICS_UNAVAILABLE, LYRICAL_LISTENING_RULE } from '../../shared/goldenAnnotation.js';
 import { displayTimestamp } from '../../shared/manualSegments.js';
 import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type ModelId, type SwarmMode } from '../../shared/models.js';
 import type { AcousticFingerprint, ModelCallCost } from '../../shared/swarmTypes.js';
@@ -88,14 +88,15 @@ Rules:
 
 const GLOBAL_PROMPT = `You are the Global Mix, Harmony & Lyrics Listener in a music annotation team.
 Listen across the whole recording and use the supplied DSP measurements (stereo width, 4-band spectrum, clipping/noise floor, BPM) to return ONLY valid JSON:
-{"overview":"whole-track summary","isInstrumental":false,"genreEraScene":{"tags":["Indie folk"],"notes":"audible genre cues"},"tempoRhythmGroove":{"tags":["Mid-tempo","Steady"],"notes":"pulse, subdivisions, kick/snare/bass relationship"},"harmonyChordsKey":{"tags":["Minor","Repeating chords"],"notes":"chord movement, tension/release; omit exact key unless certain"},"instrumentation":{"tags":["Acoustic guitar","Lead vocals"],"notes":"overall roles"},"playingStyle":{"tags":["Fingerpicking"],"notes":"overall techniques"},"wowFactor":{"tags":[],"notes":"specific standout moment or plainly state if none"},"emotionVibeSetting":{"tags":["Reflective"],"notes":"what sounds create the feel + plausible listening setting"},"mix":{"tags":["Vocals up front"],"notes":"foreground/background, stereo width from DSP + audio, reverb/delay"},"fidelity":{"tags":["Clear"],"notes":"clarity, noise floor, distortion/clipping without assuming studio gear"},"vocal":{"tags":["Soft","Breathy"],"notes":"register, timbre, delivery, effects, changes; N/A if instrumental"},"lyricalEvocation":"${LYRICS_UNAVAILABLE}","lyricalTags":[],"songClues":"up to 10 clearly audible English words or blank","uncertainties":[]}
+{"overview":"whole-track summary","isInstrumental":false,"genreEraScene":{"tags":["Indie folk"],"notes":"audible genre cues"},"tempoRhythmGroove":{"tags":["Mid-tempo","Steady"],"notes":"pulse, subdivisions, kick/snare/bass relationship"},"harmonyChordsKey":{"tags":["Minor","Repeating chords"],"notes":"chord movement, tension/release; omit exact key unless certain"},"instrumentation":{"tags":["Acoustic guitar","Lead vocals"],"notes":"overall roles"},"playingStyle":{"tags":["Fingerpicking"],"notes":"overall techniques"},"wowFactor":{"tags":[],"notes":"specific standout moment or plainly state if none"},"emotionVibeSetting":{"tags":["Reflective"],"notes":"what sounds create the feel + plausible listening setting"},"mix":{"tags":["Vocals up front"],"notes":"foreground/background, stereo width from DSP + audio, reverb/delay"},"fidelity":{"tags":["Clear"],"notes":"clarity, noise floor, distortion/clipping without assuming studio gear"},"vocal":{"tags":["Soft","Breathy"],"notes":"register, timbre, delivery, effects, changes; N/A if instrumental"},"lyricalEvocation":"${LYRICS_UNAVAILABLE}","lyricalTags":[],"songClues":"up to 10 clearly audible words in the original language or blank","uncertainties":[]}
 Rules:
-- For lyricalEvocation: ${LYRICAL_EVOCATION_RULE}
+- For lyricalEvocation: ${LYRICAL_LISTENING_RULE} For songClues, preserve the original language.
 - Never guess artist/gender/studio equipment.`;
 
 const BUDGET_COMBINED_PROMPT = `Listen to the full recording and return ONLY valid JSON combining structure, per-section instrumentation, and whole-track analysis:
 {"overview":"whole-track overview","isInstrumental":false,"endingDescription":"how the recording ends","sections":[{"start":0,"end":18,"label":"approved section label","observations":"what happens musically","transitionCue":"audible change","energyShift":"steady","instruments":["Piano"],"roles":"each part role","playingTechniques":"audible techniques","vocals":"vocal details without gender","melody":"","vibe":["Calm"],"uncertainties":"","confidence":"high"}],"global":{"genreEraScene":{"tags":[],"notes":""},"tempoRhythmGroove":{"tags":[],"notes":""},"harmonyChordsKey":{"tags":[],"notes":""},"instrumentation":{"tags":[],"notes":""},"playingStyle":{"tags":[],"notes":""},"wowFactor":{"tags":[],"notes":""},"emotionVibeSetting":{"tags":[],"notes":""},"mix":{"tags":[],"notes":""},"fidelity":{"tags":[],"notes":""},"vocal":{"tags":[],"notes":""}},"lyricalEvocation":"${LYRICS_UNAVAILABLE}","lyricalTags":[],"songClues":"","uncertainties":[]}
-Cover 0 to exact duration with intervals <= 60s, no gaps/overlaps. Never guess gender. ${LYRICS_UNAVAILABLE} if non-English/unclear.
+Cover 0 to exact duration with intervals <= 60s, no gaps/overlaps. Never guess gender. ${LYRICAL_LISTENING_RULE}
+For songClues, use up to ten clearly audible words in the original language, or leave the field empty.
 ${SECTION_NAMING_RULES}`;
 
 function parseJsonSafe(raw: string): any {
@@ -146,7 +147,7 @@ function normalizeGlobalObject(raw: any): GlobalRawObservations {
   const g = raw?.global ?? raw ?? {};
   return {
     overview: typeof raw?.overview === 'string' ? raw.overview.trim().slice(0, 2000) : '',
-    isInstrumental: Boolean(raw?.isInstrumental),
+    isInstrumental: raw?.isInstrumental === true,
     genreEraScene: normalizePair(g.genreEraScene),
     tempoRhythmGroove: normalizePair(g.tempoRhythmGroove),
     harmonyChordsKey: normalizePair(g.harmonyChordsKey),

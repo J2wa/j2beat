@@ -54,6 +54,6 @@ assert.equal(requests[0].request.contents[0].parts[1].inlineData, requests[1].re
 assert.match(requests[0].request.contents[0].parts[0].text, /120 seconds/);
 assert.match(requests[0].request.config.systemInstruction, /Exact keys or progressions require reliable confirmation/);
 assert.match(requests[0].request.config.systemInstruction, /Never infer gender or identity/);
-assert.match(requests[0].request.config.systemInstruction, /non-English or you cannot understand/);
+assert.match(requests[0].request.config.systemInstruction, /in any language, including mixed-language lyrics/);
 assert.ok(requests.every(({request}) => request.config.systemInstruction.includes(PLAIN_MUSIC_PROSE)));
 console.log('Passed whole-song suggestion validation, unsupported field handling, and shared audio across format retries.');

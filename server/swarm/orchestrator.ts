@@ -1,6 +1,7 @@
 import { GLOBAL_FIELDS, serializeAnnotation, type AnnotationSection, type GlobalMetadata } from '../../shared/annotationParser.js';
 import { SECTION_NAMING_RULES } from '../../shared/annotationSections.js';
 import { GOLDEN_GLOBAL_RULES, GOLDEN_NARRATIVE_RULES, LYRICS_UNAVAILABLE } from '../../shared/goldenAnnotation.js';
+import { resolveLyricalEvocation } from '../lyricalEvocation.js';
 import { INPUT_LANGUAGE_RULES } from '../../shared/inputLanguage.js';
 import { displayTimestamp } from '../../shared/manualSegments.js';
 import { MELODY_INSTRUCTION } from '../../shared/melody.js';
@@ -75,7 +76,7 @@ OUTPUT FORMAT (return valid JSON ONLY):
     "vocalTags": "",
     "vocal": "",
     "lyricsTags": "",
-    "lyrics": "${LYRICS_UNAVAILABLE} if non-English/unclear, N/A if instrumental, or English theme summary",
+    "lyrics": "English theme summary grounded in listening or verified search, N/A if instrumental, or ${LYRICS_UNAVAILABLE} when both sources lack evidence",
     "songTitle": "",
     "songBy": "",
     "performingArtists": "",
@@ -251,6 +252,11 @@ export async function synthesizeWithOrchestrator(
     const globalMetadata: GlobalMetadata = Object.fromEntries(
       GLOBAL_FIELDS.map(([key]) => [key, typeof rawGlobal[key] === 'string' ? rawGlobal[key].trim() : '']),
     );
+    Object.assign(globalMetadata, resolveLyricalEvocation(globalMetadata, {
+      instrumental: bundle.global.isInstrumental,
+      heard: { lyrics: bundle.global.lyricalEvocation, lyricsTags: bundle.global.lyricalTags.join(', ') },
+      research,
+    }));
 
     const segmentConfidence: SegmentConfidence[] = Array.isArray(raw.segmentConfidence)
       ? raw.segmentConfidence.map((c: any) => ({

@@ -2,7 +2,10 @@ export const TEMPO_BUCKETS = ['Very Slow', 'Slow', 'Mid-tempo', 'Upbeat', 'Fast'
 
 export const LYRICS_UNAVAILABLE = 'Lyrics unavailable';
 export const isLyricsUnavailable = (value?: string) => /^lyrics unavailable\.?$/i.test(value?.trim() ?? '');
-export const LYRICAL_EVOCATION_RULE = `When the lyrics are primarily in English and understandable, summarize the main theme or story in your own words from what you understand. If the lyrics are non-English or you cannot understand enough to summarize them reliably, use exactly "${LYRICS_UNAVAILABLE}" and leave Lyrical Evocation Tags empty. Do not quote lyrics or guess a theme from a title, translation, or search result. For an instrumental, use N/A instead.`;
+export const hasLyricalTheme = (value?: string) =>
+  !!value?.trim() && !/^(?:lyrics unavailable\.?$|N\/A\.?$|unknown\.?$|\[NEEDS INPUT:)/i.test(value.trim());
+export const LYRICAL_LISTENING_RULE = `Listen for the main lyrical theme or story in any language, including mixed-language lyrics. Paraphrase the meaning in English. Use "${LYRICS_UNAVAILABLE}" when listening provides too little evidence; use N/A for an instrumental. Never transcribe lyrics, translate them line by line, or guess from the title alone.`;
+export const LYRICAL_EVOCATION_RULE = `Always complete Lyrical Evocation in English, regardless of the language sung. Summarize the main theme or story using understandable lyrics, supported annotator notes, or source-supported Google Search research for the matched song. Use cited research to fill gaps when lyrics are unclear, unfamiliar, or multilingual. Never quote lyrics, translate them line by line, or guess from a title alone. Use exactly "${LYRICS_UNAVAILABLE}" only when both listening or notes and verified research provide too little evidence. For an instrumental, use N/A. Leave Lyrical Evocation Tags empty for either fallback.`;
 
 export const GOLDEN_NARRATIVE_RULES = `GOLDEN ANNOTATION CHECKLIST
 Write each section narrative in complete, standalone sentences. Describe what each part does, how it sounds or is played, and the audible interactions or changes. Do not cross-reference other rows with wording such as "same as before", "similar to the previous section", or "repeats the chorus". Describing repetition within the current row is fine.

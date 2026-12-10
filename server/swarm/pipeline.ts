@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, type ModelId, type SwarmMode } from '../../shared/models.js';
+import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type ModelId, type SwarmMode } from '../../shared/models.js';
 import { musicProseFields } from '../../shared/musicHumanizer.js';
 import { humanizeMusicWithMeta } from '../musicHumanizer.js';
 import type { ResearchReport } from '../../shared/research.js';
@@ -18,12 +18,13 @@ import { runListeningSwarm } from './specialists.js';
 function researchCacheKey(songHint: string, clues: string, guidance: string): string {
   const normalized = [songHint, clues, guidance]
     .join('|')
+    .normalize('NFKC')
     .toLowerCase()
     .replace(/\.[a-z0-9]{2,4}$/i, '')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim();
-  if (!normalized || normalized.length < 4) return '';
-  return createHash('sha256').update(normalized).digest('hex').slice(0, 32);
+  if (!normalized) return '';
+  return createHash('sha256').update(`lyrical-research-v2:${normalized}`).digest('hex').slice(0, 32);
 }
 
 export async function runSwarmAnnotation(
@@ -96,7 +97,9 @@ export async function runSwarmAnnotation(
     } else if (Date.now() + 25000 < deadline) {
       reportProgress('Searching Google for song context');
       const searchStart = Date.now();
-      const researchModel = geminiApiKeys().length > 0 ? GEMINI_FLASH_LITE_MODEL : params.requestedModel || GEMINI_FLASH_LITE_MODEL;
+      const researchModel = geminiApiKeys().length === 0 && geminiKeysForModel(GEMINI_NEON_MODEL).length > 0
+        ? GEMINI_NEON_MODEL
+        : GEMINI_FLASH_LITE_MODEL;
       try {
         songResearch = await researchFn(
           {
@@ -120,6 +123,7 @@ export async function runSwarmAnnotation(
             overview: bundle.global.overview,
             songClues: bundle.global.songClues,
             lyricalEvocation: bundle.global.lyricalEvocation,
+            isInstrumental: bundle.global.isInstrumental,
           },
           Math.min(deadline - 65000, Date.now() + 25000),
         );

@@ -249,7 +249,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
       const input = buildManualInput(sheet, duration);
       let text: string;
       if (useAudio) {
-        const guidance = 'Use the supplied section starts and labels. Verify observations by listening. Fill only audible gaps, and mark unresolved details [NEEDS INPUT: reason].\n\n' + input;
+        const guidance = 'Use the supplied section starts and labels. Verify audible observations against the recording. For Lyrical Evocation, use verified song research where needed. Mark other unresolved details [NEEDS INPUT: reason].\n\n' + input;
         const annotation = await annotateAudio(file, true, true, guidance, duration, writingModel);
         setStage('Finishing wording');
         text = (await automaticallyHumanize(annotation, writingModel)).text;
@@ -257,7 +257,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
         const response = await fetch('/api/manual', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({text: input, model: writingModel}),
+          body: JSON.stringify({text: input, model: writingModel, songHint: file.name.slice(0, 500)}),
           signal: AbortSignal.timeout(125000),
         });
         const result = await response.json();
