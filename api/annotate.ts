@@ -1,13 +1,16 @@
 import { DIRECT_UPLOAD_AUDIO_PATH } from '../shared/importExpiry.js';
 import { suggestGlobalMusic, suggestMusic } from '../server/musicSuggestions.js';
-import { geminiKeyContext } from '../server/apiKeys.js';
+import { geminiApiKeys, geminiKeyContext, paidGeminiApiKey } from '../server/apiKeys.js';
 import { modelAccess } from '../server/modelAccess.js';
+import { getPaidModelPolicy } from '../server/paidModelPolicy.js';
 import { progressContext } from '../server/progress.js';
 import { AnalysisError } from '../server/providers.js';
-import { DEFAULT_MODEL, isModelId, type ModelId } from '../shared/models.js';
-import { requireSession } from '../server/auth.js';
+import { DEFAULT_MODEL, GEMINI_NEON_MODEL, isModelId, isSwarmMode, type ModelId } from '../shared/models.js';
+import { requireSession, session } from '../server/auth.js';
+import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
 import { get, del } from '@vercel/blob';
 import { annotateAudio, refineAnnotation } from '../server/annotation.js';
+import { runSwarmAnnotation } from '../server/swarm/pipeline.js';
 export const config = { maxDuration: 300 };
 export default async function handler(req: any, res: any) {
  if (!requireSession(req, res)) return;
@@ -15,8 +18,23 @@ export default async function handler(req: any, res: any) {
  if (req.method !== 'POST') { res.setHeader('Allow','POST'); return res.status(405).json({error:'Use POST for analysis.'}); }
  const b = req.body;
  if (b?.model !== undefined && !isModelId(b.model)) return res.status(400).json({error:'Choose a supported analysis model.'});
- const access = await modelAccess(req, res, b?.model ?? DEFAULT_MODEL);
- if (!access) return;
+ const requestedModel: ModelId = b?.model ?? DEFAULT_MODEL;
+ const isSwarmAction = b?.action === 'swarm-annotate';
+ let access: { geminiKey?: string } | undefined;
+ if (isSwarmAction && requestedModel !== GEMINI_NEON_MODEL) {
+  const policy = await getPaidModelPolicy();
+  const isAdmin = session(req)?.role === 'admin';
+  const allowed = isAdmin || policy.enabled;
+  const headerKey = req.headers?.[GEMINI_KEY_HEADER];
+  const paidKey = allowed ? (isGeminiKey(headerKey) ? headerKey : paidGeminiApiKey()) : undefined;
+  if (!geminiApiKeys().length && !paidKey && !process.env.OPENROUTER_API_KEY) {
+   return res.status(503).json({ error: 'Ask the project owner to configure a Gemini or OpenRouter key for this model.' });
+  }
+  access = { geminiKey: paidKey };
+ } else {
+  access = await modelAccess(req, res, requestedModel);
+  if (!access) return;
+ }
  if(b?.audio?.path) {
   const path=b.audio.path;
   if(typeof path!=='string'||!DIRECT_UPLOAD_AUDIO_PATH.test(path))return res.status(400).json({error:'Invalid audio reference.'});
@@ -27,7 +45,7 @@ export default async function handler(req: any, res: any) {
   }catch{return res.status(400).json({error:'Could not read the audio upload. Please upload again.'});}
   finally{await del(path).catch(()=>{});}
  }
- if (!b || !['annotate','refine','suggest','suggest-global'].includes(b.action) || !b.audio || typeof b.audio.data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.audio.data) || typeof b.audio.type !== 'string' || !/^audio\/[a-z0-9.+-]+$/i.test(b.audio.type)) return res.status(400).json({error:'Provide a valid audio file.'});
+ if (!b || !['annotate','swarm-annotate','refine','suggest','suggest-global'].includes(b.action) || !b.audio || typeof b.audio.data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.audio.data) || typeof b.audio.type !== 'string' || !/^audio\/[a-z0-9.+-]+$/i.test(b.audio.type)) return res.status(400).json({error:'Provide a valid audio file.'});
  if (!b.audio.path && b.audio.data.length > 4194304) return res.status(413).json({error:'Use the direct upload flow for this file.'});
  if (b.songHint !== undefined && (typeof b.songHint !== 'string' || b.songHint.length > 500)) return res.status(400).json({error:'Invalid song filename clue.'});
  if (![b.creativeGuidance,b.feedback,b.previousResult].every(v => v === undefined || (typeof v === 'string' && v.length <= 120000))) return res.status(400).json({error:'The supplied text is invalid or too long.'});
@@ -40,16 +58,33 @@ export default async function handler(req: any, res: any) {
  const emit = (event:any) => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event)+'\n'); };
  if(streaming) { res.setHeader('Content-Type','application/x-ndjson'); res.setHeader('X-Accel-Buffering','no'); res.flushHeaders(); emit({stage:'Preparing AI analysis'}); }
  try {
-   const args = [b.audio, !!b.isSimplified, !!b.isHighAccuracy, b.creativeGuidance || '', b.audioDuration, b.model ?? DEFAULT_MODEL, b.songHint || ''] as const;
-   const text = await geminiKeyContext.run(access.geminiKey, () => progressContext.run(stage => {if(streaming) emit({stage});}, async () => {
+   const args = [b.audio, !!b.isSimplified, !!b.isHighAccuracy, b.creativeGuidance || '', b.audioDuration, requestedModel, b.songHint || ''] as const;
+   const payload = await geminiKeyContext.run(access.geminiKey, () => progressContext.run(stage => {if(streaming) emit({stage});}, async () => {
     switch (b.action) {
-     case 'suggest': return suggestMusic(b.audio,b.audioDuration,b.model??DEFAULT_MODEL,b.suggestionStarts);
-     case 'suggest-global': return suggestGlobalMusic(b.audio,b.audioDuration,b.model??DEFAULT_MODEL);
-     case 'refine': return refineAnnotation(b.audio,b.previousResult,b.feedback,...args.slice(1) as [boolean,boolean,string,number,ModelId,string]);
-     default: return annotateAudio(...args);
+     case 'suggest': return { text: await suggestMusic(b.audio,b.audioDuration,requestedModel,b.suggestionStarts) };
+     case 'suggest-global': return { text: await suggestGlobalMusic(b.audio,b.audioDuration,requestedModel) };
+     case 'refine': return { text: await refineAnnotation(b.audio,b.previousResult,b.feedback,...args.slice(1) as [boolean,boolean,string,number,ModelId,string]) };
+     case 'swarm-annotate': {
+      const policy = await getPaidModelPolicy();
+      const mode = isSwarmMode(b.swarmMode) ? b.swarmMode : (policy.swarmMode ?? 'balanced');
+      if (mode === 'legacy') return { text: await annotateAudio(...args) };
+      const currentUser = session(req)?.name ?? null;
+      return runSwarmAnnotation({
+       audio: b.audio,
+       duration: b.audioDuration,
+       swarmMode: mode,
+       requestedModel,
+       isSimplified: !!b.isSimplified,
+       creativeGuidance: b.creativeGuidance || '',
+       songHint: b.songHint || '',
+       fingerprint: b.acousticFingerprint && typeof b.acousticFingerprint === 'object' ? b.acousticFingerprint : null,
+       createdBy: currentUser,
+      });
+     }
+     default: return { text: await annotateAudio(...args) };
     }
    }));
-   if(streaming) {emit({text}); return res.end();}
-   return res.status(200).json({text});
+   if(streaming) {emit(payload); return res.end();}
+   return res.status(200).json(payload);
  } catch (error) { if(streaming) { emit({error:error instanceof AnalysisError ? error.message+' Your input has been preserved.' : 'AI analysis failed. Your input is preserved. Please retry.'}); return res.end(); } if (error instanceof AnalysisError) return res.status(error.status).json({code:error.code,error:error.message+' Your input has been preserved.'}); return res.status(502).json({error:'The AI provider could not complete the analysis. Please retry, or ask the project owner to check the API key and model availability. Your input has been preserved.'}); }
 }

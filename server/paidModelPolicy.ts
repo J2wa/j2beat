@@ -1,4 +1,5 @@
 import { get, put } from '@vercel/blob';
+import { isSwarmMode, type SwarmMode } from '../shared/models.js';
 import { adminConfigured } from './auth.js';
 
 export const PAID_MODEL_POLICY_PATH = 'config/paid-model-access.json';
@@ -6,6 +7,7 @@ const CACHE_TTL_MS = 5000;
 
 export type PaidModelPolicy = {
   enabled: boolean;
+  swarmMode?: SwarmMode;
   updatedAt?: string;
   updatedBy?: string;
 };
@@ -23,10 +25,11 @@ function parseEnvDefault(): boolean | undefined {
 
 function defaultPolicy(): PaidModelPolicy {
   const envDefault = parseEnvDefault();
-  if (envDefault !== undefined) return { enabled: envDefault };
+  const swarmDefault = isSwarmMode(process.env.SWARM_DEFAULT_MODE) ? process.env.SWARM_DEFAULT_MODE : 'balanced';
+  if (envDefault !== undefined) return { enabled: envDefault, swarmMode: swarmDefault };
   // Safe default when admin governance is configured: OFF until an admin turns it ON.
   // When ADMIN_PASSWORD is not configured, keep existing behavior enabled.
-  return { enabled: !adminConfigured() };
+  return { enabled: !adminConfigured(), swarmMode: swarmDefault };
 }
 
 function hasBlobBackend() {
@@ -47,6 +50,7 @@ export async function getPaidModelPolicy(options?: { bypassCache?: boolean }): P
         if (typeof parsed.enabled === 'boolean') {
           const policy: PaidModelPolicy = {
             enabled: parsed.enabled,
+            swarmMode: isSwarmMode(parsed.swarmMode) ? parsed.swarmMode : 'balanced',
             updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
             updatedBy: typeof parsed.updatedBy === 'string' ? parsed.updatedBy : undefined,
           };
@@ -66,10 +70,13 @@ export async function getPaidModelPolicy(options?: { bypassCache?: boolean }): P
 
 export async function setPaidModelPolicy(input: {
   enabled: boolean;
+  swarmMode?: SwarmMode;
   updatedBy: string;
 }): Promise<PaidModelPolicy> {
+  const current = await getPaidModelPolicy({ bypassCache: true }).catch(() => defaultPolicy());
   const next: PaidModelPolicy = {
     enabled: Boolean(input.enabled),
+    swarmMode: isSwarmMode(input.swarmMode) ? input.swarmMode : current.swarmMode ?? 'balanced',
     updatedAt: new Date().toISOString(),
     updatedBy: input.updatedBy.slice(0, 80),
   };

@@ -26,7 +26,7 @@ for(const option of MODEL_OPTIONS){
  assert.equal(new Set(modelOrder(option.id)).size,MODEL_OPTIONS.length);
 }
 for(const first of [new Error('timeout'),{text:'',candidates:[{finishReason:'STOP'}]},{text:'partial',candidates:[{finishReason:'MAX_TOKENS'}]}]){
- calls=[];responses=[first,new Error('unavailable'),new Error('unavailable'),good];
+ calls=[];responses=[first,...MODEL_OPTIONS.slice(2).map(()=>new Error('unavailable')),good];
  assert.equal((await generateWithFallback(request)).text,'annotation');
  assert.deepEqual(calls.map(x=>x.model),modelOrder(DEFAULT_MODEL));
 }

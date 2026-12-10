@@ -1,5 +1,6 @@
 import { paidGeminiHeaders } from './paidGemini';
-import { DEFAULT_MODEL, type ModelId } from '../../shared/models';
+import { DEFAULT_MODEL, type ModelId, type SwarmMode } from '../../shared/models';
+import type { AcousticFingerprint, SwarmRunMeta } from '../../shared/swarmTypes';
 import { splitResearch } from '../../shared/research';
 import { put } from "@vercel/blob/client";
 const progress = (stage:string) => window.dispatchEvent(new CustomEvent('analysis-progress',{detail:stage}));
@@ -12,9 +13,14 @@ function errorMessage(value: unknown, fallback: string): string {
   }
   return fallback;
 }
+export interface SwarmAnnotateResponse {
+  text: string;
+  runId: string | null;
+  swarmMeta?: SwarmRunMeta;
+}
 // Provider calls and prompt assembly run in the server function.
-async function request(audioFile: File, options: Record<string, unknown>): Promise<string> {
-  const keyHeaders = paidGeminiHeaders(options.model);
+async function requestPayload(audioFile: File, options: Record<string, unknown>, includeSwarmKey = false): Promise<SwarmAnnotateResponse> {
+  const keyHeaders = paidGeminiHeaders(options.model, includeSwarmKey);
   progress('Preparing audio upload');
   let audio: {data?:string;path?:string;type:string};
   const type=audioFile.type || (audioFile.name.endsWith('.wav')?'audio/wav':'audio/mpeg');
@@ -56,7 +62,7 @@ async function request(audioFile: File, options: Record<string, unknown>): Promi
     throw new Error('Connection to the analysis server was lost. Check your internet connection and retry.');
   });
   if(response.ok && response.headers.get('content-type')?.includes('application/x-ndjson') && response.body) {
-    const reader = response.body.getReader(); const decoder = new TextDecoder(); let pending = ''; let text = '';
+    const reader = response.body.getReader(); const decoder = new TextDecoder(); let pending = ''; let result: SwarmAnnotateResponse | null = null;
     try {
       while(true) {
         const {value,done} = await reader.read();
@@ -66,7 +72,7 @@ async function request(audioFile: File, options: Record<string, unknown>): Promi
           const event = JSON.parse(line);
           if(event.stage) progress(event.stage);
           if(event.error) throw new Error(errorMessage(event.error, 'AI analysis failed. Your input is preserved. Please retry.'));
-          if(event.text) text = event.text;
+          if(event.text) result = { text: event.text, runId: event.runId ?? null, swarmMeta: event.swarmMeta };
         }
         if(done) break;
       }
@@ -74,13 +80,37 @@ async function request(audioFile: File, options: Record<string, unknown>): Promi
       if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('AI processing timed out after 4½ minutes. Try a shorter clip or another model.');
       throw error;
     } finally { reader.releaseLock(); }
-    if(!text) throw new Error('The connection ended before the annotation finished. Your input is preserved. Please retry.');
-    progress('Finished'); return text;
+    if(!result?.text) throw new Error('The connection ended before the annotation finished. Your input is preserved. Please retry.');
+    progress('Finished'); return result;
   }
   const body = await response.json().catch(() => ({error: response.status === 504 ? 'The analysis server timed out. Try a shorter clip or another model.' : `Analysis server returned an unexpected response (HTTP ${response.status}). Please retry.`}));
   if (!response.ok) throw new Error(errorMessage(body.error, `Analysis failed (HTTP ${response.status}). Your input is preserved. Please retry.`));
   if (!body.text) throw new Error('The server returned an empty annotation. Please retry.');
-  return body.text;
+  return { text: body.text, runId: body.runId ?? null, swarmMeta: body.swarmMeta };
+}
+async function request(audioFile: File, options: Record<string, unknown>): Promise<string> {
+  return (await requestPayload(audioFile, options)).text;
+}
+export function annotateAudioSwarm(
+  audioFile: File,
+  options: {
+    isSimplified?: boolean;
+    creativeGuidance?: string;
+    audioDuration?: number;
+    model?: ModelId;
+    swarmMode?: SwarmMode;
+    acousticFingerprint?: AcousticFingerprint | null;
+  } = {},
+) {
+  return requestPayload(audioFile, {
+    action: 'swarm-annotate',
+    isSimplified: Boolean(options.isSimplified),
+    creativeGuidance: options.creativeGuidance || '',
+    audioDuration: options.audioDuration || 0,
+    model: options.model ?? DEFAULT_MODEL,
+    swarmMode: options.swarmMode,
+    acousticFingerprint: options.acousticFingerprint ?? undefined,
+  }, true);
 }
 export function annotateAudio(audioFile: File, isSimplified = false, isHighAccuracy = false, creativeGuidance = '', audioDuration = 0, model: ModelId = DEFAULT_MODEL) {
   return request(audioFile, {action:'annotate', isSimplified, isHighAccuracy, creativeGuidance, audioDuration, model});
@@ -94,5 +124,5 @@ export function suggestAudio(audioFile:File,audioDuration:number,model:ModelId=D
 }
 
 export function suggestGlobalAudio(audioFile: File, audioDuration: number, model: ModelId = DEFAULT_MODEL) {
-  return request(audioFile, {action: 'suggest-global', audioDuration, model, songHint: undefined});
+ return request(audioFile, {action: 'suggest-global', audioDuration, model, songHint: undefined});
 }

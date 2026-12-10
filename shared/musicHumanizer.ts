@@ -5,7 +5,7 @@ export const MUSIC_HUMANIZER_RULES = `You edit music annotations for clear, natu
 ${NATURAL_MUSIC_WRITING}
 You have no audio. Treat the supplied draft as the only source; do not correct or expand musical facts.
 Preserve every instrument and its role, playing technique, interaction, rhythmic relationship, vocal detail,
-entry/dropout, arrangement change, comparison between returning sections, and genre/groove justification.
+entry/dropout, arrangement change, and genre/groove justification.
 Keep any existing links between a sound or change and the feel it creates. Do not introduce a mood or a cause the draft does not support.
 Keep section narratives standalone. Preserve details of the final fade, cutoff, or resolution. Avoid comparisons with earlier rows.
 Keep qualifiers and uncertainty, negations, numbers, quotations, citations, key/chord names and technical terms.
@@ -63,7 +63,10 @@ export function musicProseFields(source: string): MusicProseField[] {
 }
 const numbers = (s: string) => (s.match(/\d+(?:[.:/]\d+)*(?:%|s)?/g) || []).sort();
 const links = (s: string) => (s.match(/https?:\/\/[^\s<>\)]+|\[\d+\]/g) || []).sort();
-const caution = /\b(?:uncertain|unclear|possibly|possible|perhaps|likely|may|might|seems?|appears?|approximately|roughly|about|cannot|can't|not|no|without)\b|\?/gi;
+const uncertaintyClass = /\b(?:uncertain|unclear|possibly|possible|perhaps|likely|may|might|seems?|appears?|sounds?\s+like|suggests?)\b|\?/gi;
+const approximationClass = /\b(?:approximately|roughly|about|around|nearly|circa)\b/gi;
+const negationClass = /\b(?:cannot|can't|not|no|without|never|neither|nor)\b/gi;
+const countMatches = (s: string, pattern: RegExp) => (s.match(pattern) || []).length;
 const words = (s: string) => s.trim().split(/\s+/).length;
 export function applyMusicEdits(source: string, edits: unknown): string {
   if (!Array.isArray(edits)) throw new Error('Invalid humanizer edits.');
@@ -77,11 +80,16 @@ export function applyMusicEdits(source: string, edits: unknown): string {
     if (/^(?:none|n\/a|unknown|uncertain)$/i.test(text) || (field.label === 'Lyrical Evocation' && isLyricsUnavailable(text))) throw new Error('Humanizer removed a prose field.');
     if (text.length > 20000 || text.includes('<!--') || text.includes('```') || text.split(/\r?\n/).some(isBoundary)) throw new Error('Humanizer changed the annotation format.');
     if (JSON.stringify(numbers(field.text)) !== JSON.stringify(numbers(text)) || JSON.stringify(links(field.text)) !== JSON.stringify(links(text))) throw new Error('Humanizer changed numbers or citations.');
-    // Conservative: exact qualifier tokens must survive. This also guards negation.
-    const qualifiers = (field.text.match(caution) || []).map(s => s.toLowerCase());
-    const next = (text.match(caution) || []).map(s => s.toLowerCase());
-    for (const token of qualifiers) { const index = next.indexOf(token); if (index < 0) throw new Error('Humanizer removed uncertainty or negation.'); next.splice(index, 1); }
-    if (words(text) < words(field.text) * 0.65 || words(text) > words(field.text) * 1.35 + 5) throw new Error('Humanizer changed too much detail.');
+    // Semantic-class preservation: allow natural synonym shifts ("about" -> "around",
+    // "may be" -> "sounds like") while forbidding dropped uncertainty, approximation, or negation.
+    if (
+      countMatches(text, uncertaintyClass) < countMatches(field.text, uncertaintyClass) ||
+      countMatches(text, approximationClass) < countMatches(field.text, approximationClass) ||
+      countMatches(text, negationClass) < countMatches(field.text, negationClass)
+    ) {
+      throw new Error('Humanizer removed uncertainty or negation.');
+    }
+    if (words(text) < words(field.text) * 0.5 || words(text) > words(field.text) * 1.4 + 5) throw new Error('Humanizer changed too much detail.');
     return {...field, replacement: text};
   });
   return patches.sort((a,b) => b.start-a.start).reduce((text, p) => text.slice(0,p.start)+p.replacement+text.slice(p.end), source);

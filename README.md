@@ -185,3 +185,45 @@ structure, numbers/citations and uncertainty/negation before applying a revision
 Checks: `node --import tsx tests/automaticWording.test.ts` covers automatic success,
 no-op and fallback, selected-field isolation, unsafe-response rejection and rendered
 revision controls, alongside the existing app build and regression checks.
+
+## Pure-Gemini Neon-Orchestrated Swarm & Self-Improving Loop
+
+Studio supports an admin-selectable swarm mode (`Balanced Swarm`, `Budget Swarm`, or
+`Legacy` sequential fallback via `AdminPaidModelControl`) alongside Browser Web Audio
+DSP telemetry, Supabase `pgvector` persistence, surgical clip refinement, and an
+offline-gated Playbook Meta-Optimizer:
+
+- **Browser Signal Scout** (`src/utils/acousticFingerprint.ts`, `src/components/MusicPlayer.tsx`):
+  Computes deterministic stereo correlation/M-S width, 4-band spectral energy, dynamic
+  range/clipping telemetry, onset/energy novelty peaks, ending tail behavior, and BPM
+  estimates in the browser before upload, rendering novelty ticks on the waveform.
+- **Pure-Gemini Parallel Swarm** (`server/swarm/specialists.ts`, `server/swarm/orchestrator.ts`,
+  `server/swarm/patchCritic.ts`, `server/swarm/pipeline.ts`):
+  - *Balanced*: Runs 3 focused listeners in parallel (`gemini-4-hydrogen` Structure &
+    Timing, `gemini-4-hydrogen` Instruments/Vocals/Melody, `gemini-3.5-flash-lite` Global
+    Mix & Lyrics) sharing one `GeminiAudioFiles` upload, cached `gemini-3.5-flash-lite`
+    Google Search identity research, Supabase Gold exemplar + active Playbook retrieval
+    (`gemini-embedding-001`), a **`gemini-4-neon`** text-only JSON Orchestrator (falling
+    back to `gemini-4-hydrogen` when paid Neon access is off), a deterministic linter
+    (`shared/annotationLint.ts`), a `gemini-4-hydrogen` Audio Patch Critic (JSON patch ops),
+    and conditional semantic humanization (`server/musicHumanizer.ts`).
+  - *Budget*: Uses a single combined `gemini-4-hydrogen` listener + Orchestrator + Critic.
+- **Surgical Single-Segment Refine** (`/api/refine-segment`, `src/utils/audioSlice.ts`):
+  Slices only `[start - 5s .. end + 5s]` as a 22.05 kHz mono WAV clip in the browser
+  and updates just the target segment while preserving neighbors, timestamps outside the
+  target, global metadata, and research citations.
+- **Supabase Self-Improvement & Meta-Optimizer** (`supabase/migrations/001_swarm_learning.sql`,
+  `/api/runs`, `/api/optimize`, `src/components/SwarmEvolutionPanel.tsx`):
+  Stores initial AI runs, inline revisions, and finalized human annotations + structured
+  diffs (`shared/annotationDiff.ts`) + 768-dim `pgvector` Gold exemplars. Admins or the
+  Vercel Cron (`/api/optimize` with `CRON_SECRET`) can cluster unanalyzed diffs via Neon
+  into a bounded candidate Playbook gated against held-out Gold samples, approve/roll
+  back playbook versions, and export SFT/DPO JSONL fine-tuning datasets.
+
+### Supabase setup
+
+1. Configure `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_PAID_API_KEY`,
+   `ADMIN_PASSWORD`, and `CRON_SECRET` in Vercel (see `.env.example`).
+2. Execute `supabase/migrations/001_swarm_learning.sql` in the Supabase SQL Editor to
+   enable `pgvector` and create the tables and `match_gold_annotations` RPC.
+

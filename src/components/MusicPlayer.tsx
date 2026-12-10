@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AudioLines, Upload, Play, Pause, RotateCcw, RotateCw, Repeat2, Volume2, VolumeX, X, Link2 } from 'lucide-react';
+import type { AcousticFingerprint } from '../../shared/swarmTypes';
+import { extractAcousticFingerprint } from '../utils/acousticFingerprint';
 import { Button } from './BrandSystem';
 export const formatTime = (value: number) => { const s = Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0; return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 type Props = {
@@ -16,6 +18,8 @@ type Props = {
  activeSegment?: {start: number; end: number | null} | null;
  onPrevSegment?: () => void;
  onNextSegment?: () => void;
+ onFingerprint?: (fingerprint: AcousticFingerprint | null) => void;
+ onAudioDecoded?: (buffer: AudioBuffer | null) => void;
 };
 export function MusicPlayer(p: Props) {
  const picker = useRef<HTMLInputElement>(null);
@@ -25,6 +29,7 @@ export function MusicPlayer(p: Props) {
    if (showLinkImport) linkPanel.current?.querySelector('input')?.focus();
  }, [showLinkImport]);
  const [peaks, setPeaks] = useState<number[]>([]);
+ const [noveltyPeaks, setNoveltyPeaks] = useState<number[]>([]);
  const [decoding,setDecoding] = useState(false);
  const [waveError,setWaveError] = useState(false);
  const [dragging,setDragging] = useState(false);
@@ -34,13 +39,19 @@ export function MusicPlayer(p: Props) {
  const [loopEnd,setLoopEnd] = useState<number|null>(null);
  const [hoverTime,setHoverTime] = useState<number|null>(null);
  const lastVolume = useRef(.8);
+ const onFingerprintRef = useRef(p.onFingerprint);
+ onFingerprintRef.current = p.onFingerprint;
+ const onDecodedRef = useRef(p.onAudioDecoded);
+ onDecodedRef.current = p.onAudioDecoded;
  const largeFile = !!p.file && p.file.size > 30 * 1024 * 1024;
  const looped = loopStart !== null && loopEnd !== null;
  const skipSeconds = p.guided ? 5 : 10;
  const progress = p.duration > 0 ? Math.min(100,p.currentTime/p.duration*100) : 0;
  useEffect(() => {
    setShowLinkImport(false);
-   setPeaks([]); setWaveError(false); setRate(1); setRepeat(false); setLoopStart(null); setLoopEnd(null);
+   setPeaks([]); setNoveltyPeaks([]); setWaveError(false); setRate(1); setRepeat(false); setLoopStart(null); setLoopEnd(null);
+   onFingerprintRef.current?.(null);
+   onDecodedRef.current?.(null);
    if(!p.file || largeFile) {setDecoding(false);return;}
    let cancelled=false; const context=new AudioContext(); setDecoding(true);
    p.file.arrayBuffer().then(b=>context.decodeAudioData(b)).then(buffer=>{
@@ -48,6 +59,12 @@ export function MusicPlayer(p: Props) {
      const data=buffer.getChannelData(0); const count=180; const block=Math.max(1,Math.floor(data.length/count));
      const values=Array.from({length:count},(_,i)=>{let sum=0; for(let j=i*block;j<Math.min((i+1)*block,data.length);j++)sum+=data[j]*data[j];return Math.sqrt(sum/block);});
      const maximum=Math.max(...values,.001);setPeaks(values.map(v=>Math.max(.025,v/maximum)));
+     try {
+       const fp = extractAcousticFingerprint(buffer);
+       setNoveltyPeaks(fp.noveltyPeaks);
+       onFingerprintRef.current?.(fp);
+       onDecodedRef.current?.(buffer);
+     } catch { /* Fingerprint extraction is best-effort. */ }
    }).catch(()=>{if(!cancelled)setWaveError(true);}).finally(()=>{void context.close().catch(()=>{});if(!cancelled)setDecoding(false);});
    return ()=>{cancelled=true;void context.close().catch(()=>{});};
  },[p.file,largeFile]);
@@ -103,6 +120,7 @@ export function MusicPlayer(p: Props) {
         </linearGradient>
       </defs>
       {peaks.map((v,i)=><rect key={i} x={i*6} y={50-v*44} width="3.5" height={Math.max(2,v*88)} rx="1.75" fill={i/peaks.length<=progress/100?'url(#aces-wave-played)':'#253249'}/>)}
+      {p.duration > 0 && noveltyPeaks.map(sec => <line key={sec} className="novelty-tick" x1={(sec / p.duration) * 1080} x2={(sec / p.duration) * 1080} y1="0" y2="12" stroke="#F59E0B" strokeOpacity="0.6" strokeWidth="2" />)}
     </svg>
     {peaks.length===0&&<span className="wave-status">{largeFile?'Waveform preview skipped for large file — playback and seeking remain active.':decoding?'Reading waveform…':waveError?'Waveform unavailable. Playback and seeking still work.':''}</span>}
     {loopStart!==null&&p.duration>0&&<div className="loop-area" style={{left:`${loopStart/p.duration*100}%`,width:`${((loopEnd??p.duration)-loopStart)/p.duration*100}%`}}/>}

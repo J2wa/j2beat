@@ -1,0 +1,143 @@
+import { computeAnnotationDiff } from '../shared/annotationDiff.js';
+import { parseAnnotation } from '../shared/annotationParser.js';
+import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
+import { paidGeminiApiKey } from '../server/apiKeys.js';
+import { requireAdmin, requireSession, session } from '../server/auth.js';
+import { buildEmbeddingSummary, embedText } from '../server/embeddings.js';
+import { getPaidModelPolicy } from '../server/paidModelPolicy.js';
+import {
+  finalizeRun,
+  getRunById,
+  isSupabaseConfigured,
+  listLibraryRuns,
+  saveRevision,
+  setGoldStatus,
+} from '../server/supabase.js';
+
+export const config = { maxDuration: 60 };
+
+function splitCleanTags(value?: string): string[] {
+  if (!value) return [];
+  return [...new Set(value.split(',').map(s => s.trim()).filter(s => s && !/^(?:none|n\/a)$/i.test(s)))];
+}
+
+export default async function handler(req: any, res: any) {
+  if (!requireSession(req, res)) return;
+  res.setHeader('Cache-Control', 'no-store');
+
+  if (req.method === 'GET') {
+    const limit = Math.min(100, Math.max(1, Number(req.query?.limit ?? 50)));
+    const goldOnly = req.query?.goldOnly === 'true' || req.query?.goldOnly === '1';
+    const runs = await listLibraryRuns({ limit, goldOnly });
+    return res.status(200).json({ supabaseConfigured: isSupabaseConfigured(), runs });
+  }
+
+  if (req.method === 'PATCH') {
+    const admin = requireAdmin(req, res);
+    if (!admin) return;
+    const { id, isGold, isEvalHoldout } = req.body || {};
+    if (typeof id !== 'string' || !id.trim()) {
+      return res.status(400).json({ error: 'Provide a valid final annotation id.' });
+    }
+    const ok = await setGoldStatus(id, {
+      isGold: typeof isGold === 'boolean' ? isGold : undefined,
+      isEvalHoldout: typeof isEvalHoldout === 'boolean' ? isEvalHoldout : undefined,
+    });
+    if (!ok) return res.status(503).json({ error: 'Could not update Gold status. Check Supabase configuration.' });
+    return res.status(200).json({ ok: true });
+  }
+
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'GET, POST, PATCH');
+    return res.status(405).json({ error: 'Use GET, POST, or PATCH.' });
+  }
+
+  const b = req.body || {};
+  const currentUser = session(req);
+
+  if (b.action === 'log-revision') {
+    const id = await saveRevision({
+      runId: typeof b.runId === 'string' ? b.runId : null,
+      createdBy: currentUser?.name ?? null,
+      revisionType: typeof b.revisionType === 'string' ? b.revisionType.slice(0, 64) : 'manual_edit',
+      fieldId: typeof b.fieldId === 'string' ? b.fieldId.slice(0, 32) : null,
+      segmentIndex: Number.isInteger(b.segmentIndex) ? b.segmentIndex : null,
+      instruction: typeof b.instruction === 'string' ? b.instruction : null,
+      beforeText: typeof b.beforeText === 'string' ? b.beforeText : null,
+      afterText: typeof b.afterText === 'string' ? b.afterText : null,
+      fieldDiffs: b.fieldDiffs ?? null,
+      accepted: typeof b.accepted === 'boolean' ? b.accepted : true,
+      estimatedCostUsd: typeof b.estimatedCostUsd === 'number' ? b.estimatedCostUsd : 0,
+    });
+    return res.status(200).json({ logged: Boolean(id), id, supabaseConfigured: isSupabaseConfigured() });
+  }
+
+  if (b.action !== 'finalize') {
+    return res.status(400).json({ error: 'Unsupported runs action.' });
+  }
+
+  if (typeof b.finalText !== 'string' || !b.finalText.trim() || b.finalText.length > 150000) {
+    return res.status(400).json({ error: 'Provide the finalized annotation text.' });
+  }
+
+  const runId = typeof b.runId === 'string' && b.runId.trim() ? b.runId.trim() : null;
+  let initialText = typeof b.initialText === 'string' ? b.initialText : '';
+  if (!initialText && runId) {
+    const existing = await getRunById(runId);
+    initialText = existing?.initial_ai_output ?? b.finalText;
+  }
+  if (!initialText) initialText = b.finalText;
+
+  const parsed = parseAnnotation(b.finalText);
+  const diff = computeAnnotationDiff(initialText, b.finalText);
+  const genreTags = splitCleanTags(parsed.globalMetadata.genreEraSceneTags);
+  const instrumentTags = [...new Set([
+    ...splitCleanTags(parsed.globalMetadata.instrumentationTags),
+    ...parsed.sections.flatMap(s => splitCleanTags(s.instruments)),
+  ])].slice(0, 40);
+  const vocalText = (parsed.globalMetadata.vocal || '').trim().toLowerCase();
+  const isVocal = vocalText !== 'n/a' && (Boolean(parsed.globalMetadata.vocalTags?.trim()) || (vocalText !== '' && !/instrumental/.test(vocalText)));
+
+  const policy = await getPaidModelPolicy();
+  const headerKey = req.headers?.[GEMINI_KEY_HEADER];
+  const fallbackEmbedKey = (currentUser?.role === 'admin' || policy.enabled) && isGeminiKey(headerKey)
+    ? headerKey
+    : paidGeminiApiKey();
+
+  const embedding = isSupabaseConfigured()
+    ? await embedText(buildEmbeddingSummary(parsed), fallbackEmbedKey)
+    : null;
+
+  const isAdmin = currentUser?.role === 'admin';
+  const requestedGold = Boolean(b.isGold);
+  const requestedHoldout = isAdmin && Boolean(b.isEvalHoldout);
+
+  try {
+    const saved = await finalizeRun({
+      runId,
+      finalizedBy: currentUser?.name ?? null,
+      trackName: typeof b.trackName === 'string' && b.trackName.trim() ? b.trackName.trim() : parsed.globalMetadata.songTitle || 'Untitled track',
+      audioDurationSec: typeof b.audioDuration === 'number' && Number.isFinite(b.audioDuration) ? b.audioDuration : 0,
+      finalOutput: b.finalText,
+      parsedSections: parsed.sections,
+      parsedGlobal: parsed.globalMetadata,
+      genreTags,
+      instrumentTags,
+      isVocal,
+      isGold: requestedGold,
+      isEvalHoldout: requestedHoldout,
+      structuredDiff: diff,
+      embedding,
+    });
+
+    return res.status(200).json({
+      supabaseConfigured: isSupabaseConfigured(),
+      finalId: saved.id,
+      isGold: saved.isGold,
+      isEvalHoldout: saved.isEvalHoldout,
+      diff,
+    });
+  } catch (error) {
+    return res.status(502).json({ error: error instanceof Error ? error.message : 'Could not save finalized annotation.' });
+  }
+}

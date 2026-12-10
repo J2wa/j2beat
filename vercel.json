@@ -7,6 +7,11 @@
       "path": "/api/expire-imports",
       "schedule": "0 */4 * * *",
       "requestMethod": "GET"
+    },
+    "optimize-swarm": {
+      "path": "/api/optimize",
+      "schedule": "0 3 * * 0",
+      "requestMethod": "GET"
     }
   },
   "functions": {
@@ -22,6 +27,15 @@
     },
     "api/manual.ts": {
       "maxDuration": 120
+    },
+    "api/refine-segment.ts": {
+      "maxDuration": 120
+    },
+    "api/runs.ts": {
+      "maxDuration": 60
+    },
+    "api/optimize.ts": {
+      "maxDuration": 300
     }
   },
   "rewrites": [

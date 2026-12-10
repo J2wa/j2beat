@@ -1,0 +1,294 @@
+import { GLOBAL_FIELDS, serializeAnnotation, type AnnotationSection, type GlobalMetadata } from '../../shared/annotationParser.js';
+import { SECTION_NAMING_RULES } from '../../shared/annotationSections.js';
+import { GOLDEN_GLOBAL_RULES, GOLDEN_NARRATIVE_RULES, LYRICS_UNAVAILABLE } from '../../shared/goldenAnnotation.js';
+import { INPUT_LANGUAGE_RULES } from '../../shared/inputLanguage.js';
+import { displayTimestamp } from '../../shared/manualSegments.js';
+import { MELODY_INSTRUCTION } from '../../shared/melody.js';
+import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type ModelId } from '../../shared/models.js';
+import { NATURAL_MUSIC_WRITING, segmentWritingHints } from '../../shared/naturalMusicWriting.js';
+import type { ResearchReport } from '../../shared/research.js';
+import type { AcousticFingerprint, ModelCallCost, SegmentConfidence } from '../../shared/swarmTypes.js';
+import { geminiApiKeys, geminiKeysForModel } from '../apiKeys.js';
+import { timelineIssues } from '../musicPipeline.js';
+import { AnalysisError, generateWithFallback } from '../providers.js';
+import { researchInstruction } from '../songResearch.js';
+import { emptyTokenUsage, estimateCallCostUsd } from '../tokenPricing.js';
+import type { SwarmListeningBundle } from './specialists.js';
+
+const ORCHESTRATOR_PROMPT = `You are the Neon Music Annotation Orchestrator.
+You receive:
+1. Structured observations from 3 specialist audio listeners (Structure/Timing, Instruments/Vocals/Melody, Global Mix/Lyrics).
+2. Deterministic client Web Audio DSP telemetry (stereo width, 4-band spectrum, noise floor/clipping, novelty peaks, ending behavior, BPM).
+3. Grounded Google Search context (for global song facts ONLY, with inline citations).
+4. Learned Studio Playbook rules + Gold human style exemplars (cadence references ONLY, never musical facts).
+5. Optional user listening guidance (hypotheses aligned with specialist evidence).
+
+YOUR JOB:
+- Reconcile all specialist notes and DSP measurements into ONE cohesive, accurate, natural-sounding music annotation returned strictly as JSON.
+- No raw audio is attached to your call: never invent instruments, keys, chords, lyrics, or vocal gender absent from the specialist evidence or grounded research.
+- Preserve uncertainty honestly. If specialists conflict or express doubt, record lower segmentConfidence ("medium" or "low") and explain why.
+- Follow every Golden Annotation & Natural Writing rule below:
+
+${GOLDEN_NARRATIVE_RULES}
+
+${GOLDEN_GLOBAL_RULES}
+
+${NATURAL_MUSIC_WRITING}
+
+${MELODY_INSTRUCTION}
+
+${SECTION_NAMING_RULES}
+
+${INPUT_LANGUAGE_RULES}
+
+OUTPUT FORMAT (return valid JSON ONLY):
+{
+  "sections": [
+    {
+      "startTime": "0:00",
+      "type": "intro",
+      "description": "Standalone 1-2+ crisp natural sentences explaining each tagged part's role, playing technique, interactions, changes, and what creates the feel.",
+      "instruments": "Acoustic guitar, Lead vocals",
+      "vibe": "Warm, Intimate",
+      "melody": "One complete sentence about an eligible instrumental melody, or empty string."
+    }
+  ],
+  "global": {
+    "genreEraSceneTags": "comma-separated tags",
+    "genreEraScene": "complete sentences (add inline citations from search if used)",
+    "tempoRhythmGrooveTags": "include Tempo bucket (Very Slow/Slow/Mid-tempo/Upbeat/Fast/Very Fast), other groove tags",
+    "tempoRhythmGroove": "complete sentences",
+    "harmonyChordsKeyTags": "",
+    "harmonyChordsKey": "",
+    "instrumentationTags": "",
+    "instrumentation": "",
+    "playingStyleTags": "",
+    "playingStyle": "",
+    "wowFactorTags": "",
+    "wowFactor": "",
+    "emotionVibeSettingTags": "",
+    "emotionVibeSetting": "",
+    "mixTags": "",
+    "mix": "",
+    "fidelityTags": "",
+    "fidelity": "",
+    "vocalTags": "",
+    "vocal": "",
+    "lyricsTags": "",
+    "lyrics": "${LYRICS_UNAVAILABLE} if non-English/unclear, N/A if instrumental, or English theme summary",
+    "songTitle": "",
+    "songBy": "",
+    "performingArtists": "",
+    "lyricsAndStructure": ""
+  },
+  "segmentConfidence": [
+    { "startTime": "0:00", "level": "high", "reason": "" }
+  ]
+}
+CRITICAL:
+- Start first section at "0:00". Preserve every section interval from Structure Specialist in chronological order. No interval > 60s.
+- No parentheses anywhere in descriptions or prose (except markdown citation links like [1](https://...)).
+- Every tagged instrument in a section MUST be explained in its description, and every instrument named in the description MUST be in Instruments.
+- Never use gendered vocal labels (use Lead vocals, Backing vocals, Vocal harmony, Rap vocals).
+- Final section description MUST describe how the recording actually ends.`;
+
+function alignSpecialistBundle(bundle: SwarmListeningBundle) {
+  return {
+    overview: bundle.structure.overview || bundle.global.overview,
+    endingDescription: bundle.structure.endingDescription,
+    sections: bundle.structure.sections.map(sec => {
+      const matching = bundle.instruments.filter(inst => inst.end > sec.start && inst.start < sec.end);
+      return {
+        startSec: sec.start,
+        startTime: displayTimestamp(sec.start),
+        endSec: sec.end,
+        label: sec.label,
+        structuralNotes: sec.observations,
+        transitionCue: sec.transitionCue,
+        energyShift: sec.energyShift,
+        structureConfidence: sec.confidence,
+        instrumentsEvidence: matching.map(m => ({
+          instruments: m.instruments,
+          roles: m.roles,
+          playingTechniques: m.playingTechniques,
+          vocals: m.vocals,
+          melody: m.melody,
+          vibe: m.vibe,
+          uncertainties: m.uncertainties,
+          confidence: m.confidence,
+        })),
+      };
+    }),
+    globalEvidence: bundle.global,
+    uncertainties: [...bundle.structure.uncertainties, ...bundle.global.uncertainties],
+  };
+}
+
+export function chooseOrchestratorModel(requestedModel?: ModelId): ModelId {
+  const neonKeys = geminiKeysForModel(GEMINI_NEON_MODEL);
+  if (neonKeys.length > 0 && requestedModel !== GEMINI_FLASH_LITE_MODEL) {
+    return GEMINI_NEON_MODEL;
+  }
+  if (requestedModel && requestedModel !== GEMINI_NEON_MODEL) {
+    return requestedModel;
+  }
+  return GEMINI_HYDROGEN_MODEL;
+}
+
+export async function synthesizeWithOrchestrator(
+  params: {
+    bundle: SwarmListeningBundle;
+    duration: number;
+    fingerprint?: AcousticFingerprint | null;
+    research: ResearchReport;
+    retrievedPromptBlock: string;
+    guidanceText?: string;
+    songHint?: string;
+    isSimplified?: boolean;
+    requestedModel?: ModelId;
+    deadline: number;
+  },
+  generate = generateWithFallback,
+): Promise<{
+  sections: AnnotationSection[];
+  globalMetadata: GlobalMetadata;
+  segmentConfidence: SegmentConfidence[];
+  markdown: string;
+  modelUsed: string;
+  callCost: ModelCallCost;
+}> {
+  const { bundle, duration, fingerprint, research, retrievedPromptBlock, guidanceText, songHint, isSimplified, deadline } = params;
+  const targetModel = chooseOrchestratorModel(params.requestedModel);
+  const aligned = alignSpecialistBundle(bundle);
+  const fallbackKeys = geminiApiKeys().length === 0 ? geminiKeysForModel(GEMINI_NEON_MODEL) : undefined;
+
+  const toneDirective = isSimplified
+    ? '\nSIMPLE LANGUAGE MODE: Favor everyday words over specialist jargon when meaning stays exact.'
+    : '';
+
+  const systemInstruction =
+    ORCHESTRATOR_PROMPT +
+    toneDirective +
+    researchInstruction(research) +
+    segmentWritingHints(aligned.sections.length) +
+    retrievedPromptBlock;
+
+  const userPayload = {
+    trackFilenameClue: songHint || '',
+    totalDurationSec: duration,
+    totalDurationFormatted: displayTimestamp(duration),
+    userGuidance: guidanceText || null,
+    acousticDspMeasurements: fingerprint
+      ? {
+          stereo: fingerprint.stereo,
+          spectrum: fingerprint.spectrum,
+          fidelity: fingerprint.fidelity,
+          ending: fingerprint.ending,
+          estimatedBpm: fingerprint.estimatedBpm,
+        }
+      : null,
+    reconciledSpecialistEvidence: aligned,
+  };
+
+  let totalUsage = emptyTokenUsage();
+  let totalCost = 0;
+  let totalDuration = 0;
+  let actualModel: string = targetModel;
+
+  const runOnce = async (repairNotice = '') => {
+    const started = Date.now();
+    const res = await generate(
+      {
+        model: targetModel,
+        contents: [
+          {
+            parts: [
+              {
+                text: JSON.stringify(userPayload) + (repairNotice ? `\n\nTIMELINE REPAIR REQUIRED: ${repairNotice}` : ''),
+              },
+            ],
+          },
+        ],
+        config: { systemInstruction, responseMimeType: 'application/json' },
+      },
+      {
+        deadline: Math.min(deadline, Date.now() + 95000),
+        metadataOnly: true,
+        copyeditOnly: true,
+        thinkingLevel: 'LOW',
+        fallbackKeys,
+      },
+    );
+    const used = res.modelUsed || targetModel;
+    actualModel = used;
+    const u = res.usage ?? emptyTokenUsage();
+    totalUsage = {
+      inputTokens: totalUsage.inputTokens + u.inputTokens,
+      cachedInputTokens: totalUsage.cachedInputTokens + u.cachedInputTokens,
+      outputTokens: totalUsage.outputTokens + u.outputTokens,
+    };
+    totalCost += estimateCallCostUsd(used, u);
+    totalDuration += Date.now() - started;
+
+    const raw = JSON.parse(res.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
+    if (!Array.isArray(raw?.sections) || !raw.sections.length) {
+      throw new AnalysisError('AI_INCOMPLETE', 502, 'Orchestrator returned no sections.');
+    }
+
+    const sections: AnnotationSection[] = raw.sections.map((s: any) => {
+      const desc = String(s?.description ?? '').trim();
+      const inst = String(s?.instruments ?? '').trim();
+      return {
+        startTime: String(s?.startTime ?? '0:00').trim().replace(/^\[(.*)\]$/, '$1'),
+        type: String(s?.type ?? 'section').trim().toLowerCase(),
+        description: desc,
+        instruments: inst,
+        vibe: String(s?.vibe ?? '').trim(),
+        melody: String(s?.melody ?? '').trim(),
+        isUnsure: inst.includes('?') || /uncertain|possibly|likely/i.test(inst + ' ' + desc),
+      };
+    });
+
+    const rawGlobal = raw.global && typeof raw.global === 'object' ? raw.global : {};
+    const globalMetadata: GlobalMetadata = Object.fromEntries(
+      GLOBAL_FIELDS.map(([key]) => [key, typeof rawGlobal[key] === 'string' ? rawGlobal[key].trim() : '']),
+    );
+
+    const segmentConfidence: SegmentConfidence[] = Array.isArray(raw.segmentConfidence)
+      ? raw.segmentConfidence.map((c: any) => ({
+          startTime: String(c?.startTime ?? '0:00'),
+          level: (['high', 'medium', 'low'].includes(c?.level) ? c.level : 'medium') as 'high' | 'medium' | 'low',
+          reason: typeof c?.reason === 'string' ? c.reason : undefined,
+        }))
+      : sections.map((sec, idx) => ({
+          startTime: sec.startTime,
+          level: bundle.structure.sections[idx]?.confidence ?? 'medium',
+        }));
+
+    const markdown = serializeAnnotation(sections, globalMetadata, research, false);
+    return { sections, globalMetadata, segmentConfidence, markdown };
+  };
+
+  let draft = await runOnce();
+  const expectedStarts = bundle.structure.sections.map(s => s.start);
+  const issues = timelineIssues(draft.markdown, duration, expectedStarts);
+  if (issues.length && Date.now() + 15000 < deadline) {
+    draft = await runOnce(issues.join('; '));
+    const afterIssues = timelineIssues(draft.markdown, duration, expectedStarts);
+    if (afterIssues.length) {
+      throw new AnalysisError('AI_INCOMPLETE', 502, 'The AI could not verify segmentation across the full recording. Please retry or choose another model; an incomplete timeline has not been saved.');
+    }
+  }
+
+  return {
+    ...draft,
+    modelUsed: actualModel,
+    callCost: {
+      agent: 'neon_orchestrator',
+      model: actualModel,
+      usage: totalUsage,
+      costUsd: Number(totalCost.toFixed(6)),
+      durationMs: totalDuration,
+    },
+  };
+}

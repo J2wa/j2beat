@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { updateRegularUsersPaidModel, type PaidModelPolicyStatus } from '../services/paidGemini';
+import type { SwarmMode } from '../../shared/models';
+import { updateRegularUsersPaidModel, updateSwarmMode, type PaidModelPolicyStatus } from '../services/paidGemini';
+
+const SWARM_MODES: { id: SwarmMode; label: string; hint: string }[] = [
+  { id: 'balanced', label: 'Balanced Swarm', hint: '3 parallel listeners + Neon orchestrator' },
+  { id: 'budget', label: 'Budget Swarm', hint: 'Combined listener + Neon orchestrator' },
+  { id: 'legacy', label: 'Legacy', hint: 'Original sequential pipeline' },
+];
 
 export function AdminPaidModelControl({
   status,
@@ -17,6 +24,7 @@ export function AdminPaidModelControl({
   if (!status) return null;
 
   const enabled = status.regularUsersEnabled;
+  const activeMode: SwarmMode = status.swarmMode ?? 'balanced';
 
   async function toggle() {
     if (saving || disabled) return;
@@ -27,6 +35,20 @@ export function AdminPaidModelControl({
       onChange(updated);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not update paid model access.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function switchMode(mode: SwarmMode) {
+    if (saving || disabled || mode === activeMode) return;
+    setSaving(true);
+    setError('');
+    try {
+      const updated = await updateSwarmMode(mode);
+      onChange(updated);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update swarm mode.');
     } finally {
       setSaving(false);
     }
@@ -55,6 +77,22 @@ export function AdminPaidModelControl({
         </div>
         <h2>Paid model API for regular users</h2>
         <p>{description}</p>
+        <div className="admin-swarm-modes" role="group" aria-label="Swarm orchestration mode">
+          <span className="admin-swarm-label">Swarm mode:</span>
+          {SWARM_MODES.map(mode => (
+            <button
+              key={mode.id}
+              type="button"
+              disabled={saving || disabled}
+              aria-pressed={activeMode === mode.id}
+              title={mode.hint}
+              className={`admin-swarm-chip ${activeMode === mode.id ? 'is-active' : ''}`}
+              onClick={() => void switchMode(mode.id)}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
         {updatedLabel && <small className="admin-paid-meta">{updatedLabel}</small>}
         {error && (
           <p role="alert" className="paid-gemini-error">

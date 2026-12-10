@@ -1,11 +1,12 @@
 import { GEMINI_KEY_HEADER, isGeminiKey } from '../../shared/geminiKey';
-import { GEMINI_NEON_MODEL } from '../../shared/models';
+import { GEMINI_NEON_MODEL, type SwarmMode } from '../../shared/models';
 
 export type PaidModelPolicyStatus = {
   regularUsersEnabled: boolean;
   allowed: boolean;
   serverKeyConfigured: boolean;
   serverNeonAvailable: boolean;
+  swarmMode?: SwarmMode;
   updatedAt?: string | null;
   updatedBy?: string | null;
 };
@@ -17,8 +18,8 @@ export function setPaidGeminiKey(key?: string) {
   personalKey = key;
 }
 
-export function paidGeminiHeaders(model: unknown): Record<string, string> {
-  return personalKey && model === GEMINI_NEON_MODEL ? { [GEMINI_KEY_HEADER]: personalKey } : {};
+export function paidGeminiHeaders(model: unknown, includeForSwarm = false): Record<string, string> {
+  return personalKey && (model === GEMINI_NEON_MODEL || includeForSwarm) ? { [GEMINI_KEY_HEADER]: personalKey } : {};
 }
 
 export async function checkPaidGeminiKey(key: string, signal: AbortSignal): Promise<{ neon: boolean }> {
@@ -48,6 +49,23 @@ export async function updateRegularUsersPaidModel(
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.paidModel || typeof data.paidModel.regularUsersEnabled !== 'boolean') {
     throw new Error(typeof data.error === 'string' ? data.error : 'Could not update paid model access. Try again.');
+  }
+  return data.paidModel as PaidModelPolicyStatus;
+}
+
+export async function updateSwarmMode(
+  swarmMode: SwarmMode,
+  signal?: AbortSignal,
+): Promise<PaidModelPolicyStatus> {
+  const response = await fetch('/api/status', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ swarmMode }),
+    signal,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.paidModel) {
+    throw new Error(typeof data.error === 'string' ? data.error : 'Could not update swarm mode. Try again.');
   }
   return data.paidModel as PaidModelPolicyStatus;
 }

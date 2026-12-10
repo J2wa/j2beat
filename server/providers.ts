@@ -66,9 +66,17 @@ interface GenerationOptions {
  metadataOnly?: boolean;
  copyeditOnly?: boolean;
  audioFiles?: GeminiAudioFiles;
+ thinkingLevel?: 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
+ fallbackKeys?: string[];
 }
 
-export async function generateWithFallback(request: any, options: GenerationOptions = {}) {
+export interface ProviderUsage {
+ inputTokens: number;
+ cachedInputTokens: number;
+ outputTokens: number;
+}
+
+export async function generateWithFallback(request: any, options: GenerationOptions = {}): Promise<{ text: string; usage?: ProviderUsage; modelUsed?: string }> {
  const audioFiles = options.audioFiles ?? new GeminiAudioFiles();
  try {
   return await generate(request, options, audioFiles);
@@ -89,7 +97,8 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
  if (request.model !== undefined && !isModelId(request.model)) throw new Error('Invalid analysis model');
  const model = request.model ?? DEFAULT_MODEL;
  const neon = model === GEMINI_NEON_MODEL;
- const keys = audioFiles.preferUploadedKeys(geminiKeysForModel(model));
+ const rawKeys = geminiKeysForModel(model);
+ const keys = audioFiles.preferUploadedKeys(rawKeys.length ? rawKeys : (!neon && options.fallbackKeys ? options.fallbackKeys : []));
  if (neon && !keys.length) {
   throw new AnalysisError('AI_NEON_ACCESS', 403, 'Connect a paid Gemini API key with Gemini 4 Neon access in Studio.');
  }
@@ -112,6 +121,7 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
   const timeout = () => Math.max(1, Math.min(attemptLimit, deadline-Date.now()));
   try {
    let text: string | undefined;
+   let usage: ProviderUsage | undefined;
    if(provider==='gemini') {
     const ai=new GoogleGenAI({apiKey});
     // Base64 contains only ASCII, so its string length is its UTF-8 byte size.
@@ -156,8 +166,13 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
       }
     }
     const config = {...request.config, systemInstruction:system, tools:undefined, httpOptions:{timeout:timeout()}};
-    // Use Neon's low thinking level to leave time for audio decoding and output.
-    if (neon) config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+    // Use Neon's low thinking level to leave time for audio decoding and output,
+    // or apply an explicit caller-supplied thinkingLevel when supported.
+    if (options.thinkingLevel) {
+      config.thinkingConfig = { thinkingLevel: (ThinkingLevel as any)?.[options.thinkingLevel] ?? options.thinkingLevel };
+    } else if (neon) {
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+    }
     // Gemini models use their default sampling parameters.
     delete config.temperature;
     delete config.topP;
@@ -167,6 +182,14 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
     const result=await ai.models.generateContent({...request,model,contents,config});
     if(result.candidates?.[0]?.finishReason !== 'STOP')throw new Error('Incomplete output');
     text=result.text;
+    const meta = (result as any)?.usageMetadata;
+    if (meta) {
+      usage = {
+        inputTokens: Number(meta.promptTokenCount ?? 0),
+        cachedInputTokens: Number(meta.cachedContentTokenCount ?? 0),
+        outputTokens: Number(meta.candidatesTokenCount ?? 0) + Number(meta.thoughtsTokenCount ?? 0),
+      };
+    }
    } else {
     const content=request.contents.flatMap((c:any)=>c.parts.map((p:any)=>p.text?{type:'text',text:p.text}:{type:'input_audio',input_audio:{data:p.inlineData.data,format:({'audio/mpeg':'mp3','audio/x-wav':'wav','audio/wave':'wav','audio/x-aiff':'aiff'} as Record<string,string>)[p.inlineData.mimeType] || p.inlineData.mimeType.split('/')[1]}}));
     const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',signal:AbortSignal.timeout(timeout()),headers:{Authorization:`Bearer ${process.env.OPENROUTER_API_KEY}`,'Content-Type':'application/json','X-Title':'ACES Music'},body:JSON.stringify({model,messages:[{role:'system',content:system},{role:'user',content}],temperature:0.2,...(model === NEMOTRON_MODEL ? {max_tokens:8192,reasoning:{enabled:false}} : {})})});
@@ -175,9 +198,16 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
     if(result.error)throw Object.assign(new Error('Provider returned an error'),{status:Number(result.error.code)||502});
     if(result.choices?.[0]?.finish_reason==='length')throw new Error('Truncated output');
     text=result.choices?.[0]?.message?.content;
+    if (result.usage) {
+      usage = {
+        inputTokens: Number(result.usage.prompt_tokens ?? 0),
+        cachedInputTokens: Number(result.usage.prompt_tokens_details?.cached_tokens ?? 0),
+        outputTokens: Number(result.usage.completion_tokens ?? 0),
+      };
+    }
    }
    if(typeof text!=='string'||!text.trim())throw new Error('Empty output');
-   return {text};
+   return {text, usage, modelUsed: model};
   } catch (error) {
    failure = classifyFailure(error, operation);
    if (neon && failure.code === 'AI_AUTH') {

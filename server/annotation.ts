@@ -114,3 +114,30 @@ export async function refineAnnotation(
   return response.text;
 }
 
+import { runSwarmAnnotation } from "./swarm/pipeline.js";
+import type { SwarmMode } from "../shared/models.js";
+import type { AcousticFingerprint } from "../shared/swarmTypes.js";
+
+export async function annotateAudioSwarm(params: {
+  audioFile: AudioInput;
+  isSimplified?: boolean;
+  creativeGuidance?: string;
+  audioDuration?: number;
+  model?: ModelId;
+  songHint?: string;
+  swarmMode?: Exclude<SwarmMode, 'legacy'>;
+  fingerprint?: AcousticFingerprint | null;
+  createdBy?: string | null;
+}) {
+  return runSwarmAnnotation({
+    audio: params.audioFile,
+    duration: params.audioDuration ?? 0,
+    swarmMode: params.swarmMode ?? 'balanced',
+    requestedModel: params.model ?? DEFAULT_MODEL,
+    isSimplified: Boolean(params.isSimplified),
+    creativeGuidance: params.creativeGuidance || '',
+    songHint: params.songHint || '',
+    fingerprint: params.fingerprint ?? null,
+    createdBy: params.createdBy ?? null,
+  });
+}
