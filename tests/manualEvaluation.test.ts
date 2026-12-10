@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ManualMode } from '../src/components/ManualMode.tsx';
 import { GEMINI_HYDROGEN_MODEL } from '../shared/models.ts';
+import { attachResearch } from '../shared/research.ts';
 import { parseAnnotation, serializeAnnotation } from '../src/utils/annotationForm.ts';
 import { buildManualInput, emptySong, manualRow, missingInstruments, prepareManualDraft, type ManualSheet } from '../src/utils/manualEvaluation.ts';
 import PlayingTechniquePicker from '../src/components/PlayingTechniquePicker.tsx';
@@ -45,6 +46,16 @@ assert.match(buildManualInput(unavailable, 55), /lyrical evocation tags: \nLyric
 for (const useAudio of [false, true]) {
   const {globalMetadata} = parseAnnotation(prepareManualDraft(generated, unavailable, useAudio));
   assert.equal(globalMetadata.lyrics, 'Lyrics unavailable');
+  assert.equal(globalMetadata.lyricsTags, '');
+}
+const citedTheme = 'The song reflects on leaving home. [1](<https://example.com/story>)';
+const researched = attachResearch(generated, {
+  status:'grounded', message:'Song matched', summary:citedTheme, lyricalTheme:citedTheme,
+  sources:[{id:1,title:'Song story',url:'https://example.com/story'}], queries:['kahulugan ng awit'],
+});
+for (const useAudio of [false, true]) {
+  const {globalMetadata} = parseAnnotation(prepareManualDraft(researched, unavailable, useAudio));
+  assert.equal(globalMetadata.lyrics, citedTheme);
   assert.equal(globalMetadata.lyricsTags, '');
 }
 

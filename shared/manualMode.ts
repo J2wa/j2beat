@@ -48,7 +48,7 @@ ${GOLDEN_GLOBAL_RULES}
 - Harmony, Chords and Key: stay descriptive. Include an exact key or chord progression only when the annotator has supplied it as verified for this recording.
 - Tempo: if the annotator gave a BPM, mark it as approximate.
 - Instrumentation covers the arrangement role of the main parts. Playing Style covers how they are performed. Keep these separate and do not move facts between them.
-- Lyrical Evocation: summarize only the supplied observations about understandable English lyrics. If the annotator marks lyrics non-English or unintelligible, return exactly "${LYRICS_UNAVAILABLE}" with empty lyric tags. If the notes give no information about the lyrics, flag the missing information. The language of the annotator's notes is separate from the language sung.
+- Lyrical Evocation: summarize supplied observations in English for lyrics in any language. When the notes do not give a usable lyrical theme, return "${LYRICS_UNAVAILABLE}" with empty tags. The app can complete the field afterward using verified Google Search sources.
 - Vocal Expression: use only the supplied vocal observations. Never guess gender or identity.
 - Mix and Production: do not guess equipment, microphones or recording methods.
 

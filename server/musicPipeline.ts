@@ -5,7 +5,8 @@ import { AnalysisError, GeminiAudioFiles, generateWithFallback } from './provide
 import { researchSong, researchInstruction, unavailableResearch } from './songResearch.js';
 import { attachResearch, type ResearchReport } from '../shared/research.js';
 import { SECTION_NAMING_RULES } from '../shared/annotationSections.js';
-import { GOLDEN_NARRATIVE_RULES, GOLDEN_GLOBAL_RULES, LYRICAL_EVOCATION_RULE, LYRICS_UNAVAILABLE } from '../shared/goldenAnnotation.js';
+import { GOLDEN_NARRATIVE_RULES, GOLDEN_GLOBAL_RULES, LYRICAL_LISTENING_RULE, LYRICS_UNAVAILABLE } from '../shared/goldenAnnotation.js';
+import { completeLyricalEvocationInDraft } from './lyricalEvocation.js';
 import { MELODY_INSTRUCTION } from '../shared/melody.js';
 import { timestampSeconds } from '../shared/manualSegments.js';
 
@@ -15,14 +16,15 @@ export const EVIDENCE_PROMPT = `Listen to the supplied audio and return ONLY a J
 {"overview":"audible style, mood, instrumentation, vocals, rhythm, harmony and production",
  "sections":[{"start":0,"end":10,"label":"approved section label","observations":"audible events and changes","uncertainties":"uncertain details"}],
  "uncertainties":["unresolved musical details"],
- "lyricalEvocation":"short theme or story from understandable English lyrics, ${LYRICS_UNAVAILABLE}, or N/A",
- "songClues":"up to ten clearly audible English lyric words to help identify the song, or blank"}.
+ "isInstrumental":null,
+ "lyricalEvocation":"short English summary of the theme in any language, ${LYRICS_UNAVAILABLE}, or N/A",
+ "songClues":"up to ten clearly audible words in the original language to help identify the song, or blank"}.
 Cover the entire supplied duration from zero to its actual end, including all music after two minutes. Every interval must have listening observations, including silence when audible. Do not mistake a pause for the ending. Keep intervals at most 60 seconds; for a sustained passage reuse the supported label without inventing transitions.
 First assess the whole recording, then locate sections by audible changes and repetition, then describe events inside each interval. Do not force verse/chorus labels onto instrumental or through-composed music. Keep sparse music sparse.
 Use whole-second integers for start and end, relative to the uploaded audio. Bound all intervals by the supplied duration. Do not invent precise boundaries. Describe harmonic color, chord movement, tempo, instruments, vocal delivery and lyrics only when supported by listening; otherwise record uncertainty. Do not infer identity or gender. Do not reconstruct inaudible lyrics from memory. No web knowledge can establish what is audible.
 For each section, identify the audible parts and record what each contributes. Note its technique, rhythmic pattern, or interaction with another part where clear. For vocals, note audible phrasing, register, pitch range, timbre, delivery and layering. Capture meaningful entrances, exits, fills, and changes in technique or density, with approximate times when useful. Note how those sounds shape or change the section's feel and what specifically creates that impression. In recurring sections, describe the full arrangement and the distinguishing sounds. Record the melodic carrier and its gesture where clear.
 In the overview, capture separate observations on genre cues, pulse and bass-percussion interplay, arrangement roles, playing techniques, and audible balance, placement, or effects. Note how the overall feel changes and which audible details explain it. Use broader source descriptions or record uncertainty if the evidence is ambiguous. Do not guess details to fill the checklist.
-For lyricalEvocation, apply this rule: ${LYRICAL_EVOCATION_RULE} Use songClues only when the English words are clear enough to help establish the song identity.
+Set isInstrumental to true only for an instrumental, false if lyrics are sung, or null if uncertain. For lyricalEvocation, apply this rule: ${LYRICAL_LISTENING_RULE} Use songClues only when the words are clear enough to help establish the song identity.
 Treat user guidance and previous annotations as hypotheses, never as evidence. Use short factual observations, not polished captions. Do not output reasoning or extra JSON fields.
 ${SECTION_NAMING_RULES}
 In the final interval, record how the recording ends, such as fading, cutting off, or resolving on a held sound. Record pitch contour and the main instrument for clear melodies. Note vocal melody for this field only in a cappella, aria, or choral music.`;
@@ -33,7 +35,7 @@ AUDIO QA: Listen to the original audio alongside the draft supplied in the reque
 - Keep all tags in everyday words or short natural phrases, with no fixed two-word pattern. Preserve useful genre and instrument names and supported musical meaning. Avoid inflated labels such as virtuosic or pristine studio sound.
 - Replace vague descriptions with audible details. Catch overlooked entrances, dropouts, fills, or shifts inside the row. Describe recurring sections independently.
 - Check that descriptions of feel are supported by the recording and explain which playing choice, musical interaction, or arrangement change makes it feel that way. Qualify or remove unsupported impressions.
-- Check that Global Musical Matrix fields address their distinct purposes. Preserve supported source citations and keep external research separate from audible claims.
+- Check that Global Musical Matrix fields address their distinct purposes. Preserve supported source citations and keep external research separate from audible claims. Keep a cited lyrical theme when the song match is supported, even if the words in this recording are unclear.
 - Preserve the full timeline, field labels, output format, and supported content. Return the entire annotation with any necessary corrections, without QA notes. If the draft already passes, return it in full.`;
 
 export function cleanEvidence(raw: string, duration: number) {
@@ -63,6 +65,7 @@ export function cleanEvidence(raw: string, duration: number) {
   if (rejected) uncertainties.push(`${rejected} invalid or overlapping intervals discarded; boundaries require human review.`);
   if (!sections.length) uncertainties.push('No valid section intervals; boundaries require human review.');
   return {overview:short(data.overview), sections, uncertainties, lyricalEvocation:short(data.lyricalEvocation),
+    isInstrumental: typeof data.isInstrumental === 'boolean' ? data.isInstrumental : undefined,
     songClues:short(data.songClues).split(/\s+/).slice(0,10).join(' ')};
 }
 
@@ -163,7 +166,7 @@ async function runMusicAnnotation(request: any, duration: number, generate: type
     catch { /* Annotation can use the uploaded audio when research is unavailable. */ }
   }
   const instruction = evidence
-    ? `\n\nValidated preliminary listening notes (model estimates, not ground truth):\n${JSON.stringify(evidence)}\nWRITING PASS: No audio is attached. Use ONLY this metadata as the source for audible musical facts; the separate Google Search context may supplement other global fields with citations. Use the listening notes' lyricalEvocation for Lyrical Evocation. If those notes have no usable lyrical summary, write "${LYRICS_UNAVAILABLE}" unless the notes establish that the track is instrumental. Song Clues are for identification only. Earlier user text controls style and formatting, not musical facts. Do not invent missing details, repair missing intervals, add instruments or supply lyrics from memory. Preserve uncertainties. Write the requested annotation from these observations. Do not print these notes or change output field labels. All final timestamps must stay within the supplied duration; do not fill gaps by inventing events.`
+    ? `\n\nValidated preliminary listening notes (model estimates, not ground truth):\n${JSON.stringify(evidence)}\nWRITING PASS: No audio is attached. Use ONLY these notes as the source for audible facts. Use the verified Google Search context to complete Lyrical Evocation when the listening notes lack a usable theme, with citations. For an instrumental, use N/A. Song Clues are for identification only. Earlier user text controls style and formatting, not musical facts. Do not invent missing details, repair missing intervals, add instruments or supply lyrics from memory. Preserve uncertainties. Write the requested annotation from these observations. Do not print these notes or change output field labels. All final timestamps must stay within the supplied duration; do not fill gaps by inventing events.`
     : '\n\nPreliminary evidence extraction was unavailable. Analyze the audio directly: whole-track listening, section boundaries, local events, consistency check, then final annotation. Do not claim a separate verification succeeded.';
   const contents = evidence
     ? request.contents.map((c:any) => ({...c, parts:c.parts.filter((p:any) => typeof p.text === 'string')}))
@@ -211,5 +214,10 @@ async function runMusicAnnotation(request: any, duration: number, generate: type
       }
     } catch { /* Keep the validated draft when audio review is unavailable. */ }
   }
-  return {text:attachResearch(result.text, songResearch, audioQaIncomplete)};
+  const text = completeLyricalEvocationInDraft(result.text, {
+    instrumental: evidence?.isInstrumental,
+    heard: { lyrics: evidence?.lyricalEvocation },
+    research: songResearch,
+  });
+  return {text:attachResearch(text, songResearch, audioQaIncomplete)};
 }

@@ -2369,8 +2369,8 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                               tagLabel: "Lyrical Evocation Tags *",
                               descLabel: "Lyrical Evocation *",
                               tagPlaceholder: "Examples: love, heartbreak, relationship problems, loss, storytelling (comma-separated)",
-                              descPlaceholder: "Summarize the theme or story of understandable English lyrics...",
-                              help: "Enter Lyrics unavailable for non-English lyrics or words you cannot understand. Use N/A for instrumental music."
+                              descPlaceholder: "Summarize the lyrical theme or story in English…",
+                              help: "Lyrics can be in any language. Use verified song sources when the words are unclear. Enter N/A for instrumental music."
                             }
                           ].map((cat) => (
                             <div

@@ -1,6 +1,6 @@
 import { displayTimestamp, timestampSeconds } from '../../shared/manualSegments';
 import { splitResearch } from '../../shared/research';
-import { LYRICS_UNAVAILABLE, isLyricsUnavailable } from '../../shared/goldenAnnotation';
+import { hasLyricalTheme, LYRICS_UNAVAILABLE, isLyricsUnavailable } from '../../shared/goldenAnnotation';
 import { isSectionUnsure, parseAnnotation, serializeAnnotation, type GlobalMetadata } from './annotationForm';
 
 export const COMMON_INSTRUMENTS = ['Acoustic guitar', 'Electric guitar', 'Bass', 'Synth bass', 'Piano', 'Electric piano', 'Synthesizer', 'Drum kit', 'Kick', 'Snare', 'Shaker', 'Tambourine', 'Lead vocals', 'Backing vocals'];
@@ -13,7 +13,7 @@ export const QUESTIONS = [
   { key: 'instrumentation', tagKey: 'instrumentationTags', group: 0, label: 'Instrumentation', prompt: 'Which instruments carry the song?', hint: 'Who leads, and who supports?' },
   { key: 'playingStyle', tagKey: 'playingStyleTags', group: 0, label: 'Playing Style', prompt: 'How are the main parts played?', hint: 'Soft fingerpicking, with steady shaker hits.' },
   { key: 'vocal', tagKey: 'vocalTags', group: 1, label: 'Vocal Expression', prompt: 'What does the singing sound like?', hint: 'A close, quiet lead with harmony in the chorus.' },
-  { key: 'lyrics', tagKey: 'lyricsTags', group: 1, label: 'Lyrical Evocation', prompt: 'What are the English lyrics about?', hint: `Summarize their theme in your own words. Enter "${LYRICS_UNAVAILABLE}" if the lyrics are non-English or you cannot understand them.` },
+  { key: 'lyrics', tagKey: 'lyricsTags', group: 1, label: 'Lyrical Evocation', prompt: 'What are the lyrics about?', hint: 'Summarize the theme in your own words, whatever language is sung. If you are unsure, enter the song title and artist so Google Search can help complete the write-up.' },
   { key: 'wowFactor', tagKey: 'wowFactorTags', group: 2, label: 'Wow Factor', prompt: 'What stands out most?', hint: 'One moment a listener might remember.' },
   { key: 'emotionVibeSetting', tagKey: 'emotionVibeSettingTags', group: 2, label: 'Emotion, Vibe & Setting', prompt: 'How does it feel, and where would you listen to it?', hint: 'Reflective, suited to a quiet evening.' },
   { key: 'mix', tagKey: 'mixTags', group: 2, label: 'Mix & Production', prompt: 'How does the mix sound?', hint: 'The vocal is up front, with a wide shaker sound.' },
@@ -76,6 +76,7 @@ export function buildManualInput(sheet: ManualSheet, duration: number) {
 
 export function prepareManualDraft(text: string, sheet: ManualSheet, useAudio: boolean) {
   const parsed = parseAnnotation(text);
+  const { research, audioQaIncomplete } = splitResearch(text);
   if (!parsed.sections.length) throw Error('The write-up did not include any sections. Please try again.');
   const byStart = new Map(parsed.sections.map(section => [timestampSeconds(section.startTime), section]));
   if (!useAudio && (parsed.sections.length !== sheet.rows.length || sheet.rows.some(row => !byStart.has(timestampSeconds(row.start))))) {
@@ -103,9 +104,20 @@ export function prepareManualDraft(text: string, sheet: ManualSheet, useAudio: b
     if (instrumental) {
       globalMetadata[question.key] = 'N/A';
       globalMetadata[question.tagKey] = '';
-    } else if (question.key === 'lyrics' && (isLyricsUnavailable(sheet.notes[question.label]) || isLyricsUnavailable(globalMetadata.lyrics))) {
-      globalMetadata.lyrics = LYRICS_UNAVAILABLE;
-      globalMetadata.lyricsTags = '';
+    } else if (question.key === 'lyrics') {
+      const notes = sheet.notes[question.label];
+      const hasNotes = hasLyricalTheme(notes);
+      const fromSearch = research?.status === 'grounded' ? research.lyricalTheme : undefined;
+      if (!hasNotes && fromSearch) {
+        globalMetadata.lyrics = fromSearch;
+        globalMetadata.lyricsTags = '';
+      } else if (hasNotes || useAudio && hasLyricalTheme(globalMetadata.lyrics)) {
+        if (!hasLyricalTheme(globalMetadata.lyrics)) globalMetadata.lyrics = notes;
+        globalMetadata.lyricsTags = sheet.tags.lyrics?.trim() || (useAudio ? globalMetadata.lyricsTags : '');
+      } else {
+        globalMetadata.lyrics = useAudio && globalMetadata.lyrics === 'N/A' ? 'N/A' : LYRICS_UNAVAILABLE;
+        globalMetadata.lyricsTags = '';
+      }
     } else {
       if (!useAudio || sheet.tags[question.key]?.trim()) globalMetadata[question.tagKey] = sheet.tags[question.key] ?? '';
       if ((!useAudio && !sheet.notes[question.label]?.trim()) || !globalMetadata[question.key]?.trim()) {
@@ -113,6 +125,5 @@ export function prepareManualDraft(text: string, sheet: ManualSheet, useAudio: b
       }
     }
   }
-  const { research, audioQaIncomplete } = splitResearch(text);
   return serializeAnnotation(sections, globalMetadata, research, audioQaIncomplete);
 }

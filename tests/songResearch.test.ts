@@ -5,6 +5,8 @@ import { generateMusicAnnotation } from '../server/musicPipeline.ts';
 import { SYSTEM_PROMPT } from '../src/constants.ts';
 import { KNOWLEDGE_BASE } from '../src/knowledgeBase.ts';
 import { MELODY_INSTRUCTION } from '../shared/melody.ts';
+import { parseAnnotation } from '../shared/annotationParser.ts';
+import { resolveLyricalEvocation } from '../server/lyricalEvocation.ts';
 
 const groundedResponse = {
   text: 'MATCH_SUPPORTED\nAn official release describes the song as a farewell.',
@@ -28,6 +30,23 @@ const noQueries = structuredClone(groundedResponse);
 noQueries.candidates[0].groundingMetadata.webSearchQueries=[];
 assert.equal(researchFromResponse(noQueries).status,'unverified');
 assert.ok(!researchInstruction(unavailableResearch()).includes('example.com'));
+
+const multilingualResponse = structuredClone(groundedResponse);
+const theme = 'The singer looks back on a missed chance to say goodbye.';
+multilingualResponse.text = `MATCH_SUPPORTED\nLYRICAL_THEME: ${theme}\nLYRICAL_THEME: An unsupported claim about forgiveness.`;
+multilingualResponse.candidates[0].groundingMetadata.webSearchQueries = ['Halimbawang awit kahulugan ng kanta'];
+multilingualResponse.candidates[0].groundingMetadata.groundingSupports = [
+  {segment:{text:theme}, groundingChunkIndices:[0]},
+  {segment:{text:'An unsupported claim about forgiveness.'}, groundingChunkIndices:[1]},
+];
+const multilingualReport = researchFromResponse(multilingualResponse);
+assert.equal(multilingualReport.lyricalTheme, `${theme} [1](<https://example.com/credits>)`);
+assert.equal(researchFromResponse({...multilingualResponse, text:multilingualResponse.text.replace('MATCH_SUPPORTED', 'NO_RELIABLE_MATCH')}).lyricalTheme, undefined);
+assert.equal(splitResearch(attachResearch('Draft', multilingualReport)).research?.lyricalTheme, multilingualReport.lyricalTheme);
+assert.deepEqual(resolveLyricalEvocation({lyrics:'Lyrics unavailable', lyricsTags:'Old tag'}, {research:multilingualReport}), {lyrics:multilingualReport.lyricalTheme, lyricsTags:''});
+assert.deepEqual(resolveLyricalEvocation({lyrics:'Lyrics unavailable'}, {instrumental:true, research:multilingualReport}), {lyrics:'N/A', lyricsTags:''});
+assert.deepEqual(resolveLyricalEvocation({lyrics:''}, {research:unavailableResearch()}), {lyrics:'Lyrics unavailable', lyricsTags:''});
+assert.deepEqual(resolveLyricalEvocation({lyrics:''}, {heard:{lyrics:'The singer misses home.', lyricsTags:'Longing'}}), {lyrics:'The singer misses home.', lyricsTags:'Longing'});
 
 const stored = attachResearch('Timeline Sections\n\nGlobal Musical Matrix',report);
 assert.equal(splitResearch(stored).annotation,'Timeline Sections\n\nGlobal Musical Matrix');
@@ -66,12 +85,18 @@ const final = await generateMusicAnnotation(request,20,async(r:any,o:any)=>{
 assert.equal(splitResearch(final.text).research?.status,'grounded');
 assert.ok(calls[1].r.config.systemInstruction.includes('example.com/credits'));
 assert.ok(calls[1].r.config.systemInstruction.includes('ONLY the Global Musical Matrix'));
-assert.match(calls[0].r.config.systemInstruction, /lyrics are primarily in English/);
+assert.match(calls[0].r.config.systemInstruction, /in any language, including mixed-language lyrics/);
 assert.match(calls[1].r.config.systemInstruction, /"lyricalEvocation":"The singer reflects on leaving home."/);
-assert.match(calls[1].r.config.systemInstruction, /Never use search to fill Lyrical Evocation or override the lyrics-unavailable result/);
-assert.match(calls[2].r.config.systemInstruction, /exactly "Lyrics unavailable"/);
+assert.match(calls[1].r.config.systemInstruction, /Use the verified Google Search context to complete Lyrical Evocation/);
+assert.match(calls[2].r.config.systemInstruction, /Keep a cited lyrical theme/);
 assert.ok(!calls[1].r.contents[0].parts.some((p:any)=>p.inlineData));
 assert.ok(!calls[1].r.config.systemInstruction.includes('ten eleven'));
+const researchedDraft = await generateMusicAnnotation(request,20,async(req:any)=>({
+  text: req.config.responseMimeType === 'application/json'
+    ? JSON.stringify({overview:'A song with Tagalog vocals',isInstrumental:false,sections:[{start:0,end:20,observations:'Lead vocals enter over piano.'}],songClues:'halimbawang awit',lyricalEvocation:'Lyrics unavailable'})
+    : 'Timeline Sections\n- **Start Time:** 0:00\n- **Narrative Description:** A quiet voice enters over piano.\n\nGlobal Musical Matrix\n21. Lyrical Evocation Tags: \n22. Lyrical Evocation: Lyrics unavailable',
+}),async()=>multilingualReport);
+assert.equal(parseAnnotation(researchedDraft.text).globalMetadata.lyrics, multilingualReport.lyricalTheme);
 for (const prompt of [SYSTEM_PROMPT, KNOWLEDGE_BASE]) {
   assert.ok(prompt.includes(MELODY_INSTRUCTION));
   assert.ok(!prompt.includes('Standard Melody Phrases'));

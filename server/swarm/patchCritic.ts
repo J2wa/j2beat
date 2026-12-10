@@ -124,7 +124,7 @@ export function applyStructuredPatches(
       applied.push(raw as PatchOperation);
     } else if (raw.op === 'update_global') {
       const key = String(raw.key ?? '') as keyof GlobalMetadata;
-      if (Object.prototype.hasOwnProperty.call(globalMetadata, key) && typeof raw.value === 'string') {
+      if (key !== 'lyrics' && key !== 'lyricsTags' && Object.prototype.hasOwnProperty.call(globalMetadata, key) && typeof raw.value === 'string') {
         globalMetadata[key] = raw.value.trim();
         applied.push(raw as PatchOperation);
       }
