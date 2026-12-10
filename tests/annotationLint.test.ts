@@ -33,9 +33,9 @@ const CLEAN_ANNOTATION = `Timeline Sections
 
 Global Musical Matrix
 1. Genre, Era & Scene Tags: Indie folk
-2. Genre, Era & Scene: Modern acoustic folk production.
+2. Genre, Era & Scene: Modern indie folk production. Picked acoustic guitar leads the sparse arrangement.
 3. Tempo, Rhythm & Groove Tags: Mid-tempo, Steady
-4. Tempo, Rhythm & Groove: Mid-tempo four-beat groove driven by brushed snare and rooted bass.
+4. Tempo, Rhythm & Groove: The groove is mid-tempo and steady. Brushed snare and rooted bass reinforce the four-beat pulse.
 5. Vocal Expression: Close-mic singing shifting into stacked harmonies in the chorus.
 `;
 
@@ -97,6 +97,8 @@ for (const expected of [
   'REPEATED_OPENING',
   'MISSING_ENDING_CUE',
   'MISSING_TEMPO_BUCKET',
+  'GLOBAL_TAG_NOT_EXPLAINED',
+  'FINAL_SECTION_NOT_OUTRO',
   'LOW_BURSTINESS',
 ]) {
   assert.ok(codes.has(expected), `Expected lint code ${expected}, got ${[...codes].join(', ')}`);

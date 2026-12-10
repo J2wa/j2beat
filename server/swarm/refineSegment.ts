@@ -1,6 +1,6 @@
 import { lintAnnotation, type AnnotationLintReport } from '../../shared/annotationLint.js';
 import { parseAnnotation, serializeAnnotation, type AnnotationSection } from '../../shared/annotationParser.js';
-import { SECTION_NAMING_RULES, SECTION_TYPES } from '../../shared/annotationSections.js';
+import { OUTRO_LABEL, SECTION_NAMING_RULES, SECTION_TYPES } from '../../shared/annotationSections.js';
 import { GOLDEN_NARRATIVE_RULES } from '../../shared/goldenAnnotation.js';
 import { INPUT_LANGUAGE_RULES } from '../../shared/inputLanguage.js';
 import { displayTimestamp, timestampSeconds } from '../../shared/manualSegments.js';
@@ -139,7 +139,7 @@ export async function refineSingleSegment(
   const rawType = typeof raw.type === 'string' ? raw.type.trim().toLowerCase() : target.type.toLowerCase();
   const updatedSection: AnnotationSection = {
     startTime: params.segmentIndex === 0 ? '0:00' : nextStart,
-    type: APPROVED_SECTION_SET.has(rawType) ? rawType : target.type,
+    type: params.segmentIndex === parsed.sections.length - 1 ? OUTRO_LABEL : APPROVED_SECTION_SET.has(rawType) ? rawType : target.type,
     description: typeof raw.description === 'string' && raw.description.trim() ? raw.description.trim() : target.description,
     instruments: typeof raw.instruments === 'string' ? raw.instruments.trim() : target.instruments,
     vibe: typeof raw.vibe === 'string' ? raw.vibe.trim() : target.vibe,

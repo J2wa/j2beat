@@ -18,7 +18,7 @@ const finalText = '- **Start Time:** 00:00\nFinal annotation';
 const request = {model:'gemini-2.5-flash',contents:[{parts:[{text:'User notes'}, {inlineData:{data:'YQ==',mimeType:'audio/wav'}}]}],config:{systemInstruction:'Keep output labels'}};
 let calls:any[]=[];
 const generate = async (r:any, options:any) => {calls.push({r,options});return {text:calls.length===1?fullRaw:finalText};};
-assert.equal(splitResearch((await generateMusicAnnotation(request,20,generate,noResearch)).text).annotation,finalText);
+assert.equal(splitResearch((await generateMusicAnnotation(request,20,generate,noResearch)).text).annotation,finalText.replace('\n', '\n- **Section Type:** outro\n'));
 assert.equal(calls.length,3);
 assert.ok(calls[1].r.contents.every((c:any)=>c.parts.every((p:any)=>!p.inlineData)));
 assert.equal(calls[1].options.metadataOnly,true);
@@ -50,7 +50,7 @@ console.log('Passed actual pipeline progress events.');
 const {coverageIssues,timelineIssues} = await import('../server/musicPipeline.ts');
 const intervals = [0,45,90,127,170].map((start,i,a)=>({...section,start,end:a[i+1]??210}));
 const full210 = JSON.stringify({overview:'Guitar track',sections:intervals});
-const final210 = intervals.map(s=>'- **Start Time:** '+Math.floor(s.start/60)+':'+String(s.start%60).padStart(2,'0')+'\n- **Section Type:** section').join('\n\n');
+const final210 = intervals.map((s, index) => '- **Start Time:** '+Math.floor(s.start/60)+':'+String(s.start%60).padStart(2,'0')+'\n- **Section Type:** '+(index === intervals.length - 1 ? 'outro' : 'section')).join('\n\n');
 const short210 = intervals.slice(0,4).map(s=>'- **Start Time:** '+Math.floor(s.start/60)+':'+String(s.start%60).padStart(2,'0')).join('\n');
 assert.ok(coverageIssues([{start:0,end:60},{start:60,end:127}],210).length);
 assert.ok(coverageIssues([{start:0,end:60},{start:65,end:120},{start:120,end:170},{start:170,end:210}],210).length);
@@ -88,7 +88,7 @@ assert.equal(calls[2].o.metadataOnly,false);
 assert.ok(calls[2].r.contents[0].parts.some((p:any)=>p.inlineData));
 console.log('Passed 3:30 coverage, missing tail/gap checks, audio recheck, writer repair and incomplete-result rejection.');
 
-const completeDraft = 'Timeline Sections\n- **Start Time:** 0:00\n- **Section Type:** intro\n- **Narrative Description:** Piano plays.\n- **Instruments:** Piano\n- **Vibe Tags:** Calm\n- **Melody:** Piano clipped notes\n\nGlobal Musical Matrix\n8. Instrumentation: Piano supplies harmony.\n21. Lyrical Evocation Tags:\n22. Lyrical Evocation: Lyrics unavailable';
+const completeDraft = 'Timeline Sections\n- **Start Time:** 0:00\n- **Section Type:** outro\n- **Narrative Description:** Piano plays.\n- **Instruments:** Piano\n- **Vibe Tags:** Calm\n- **Melody:** Piano clipped notes\n\nGlobal Musical Matrix\n3. Tempo, Rhythm & Groove Tags: Slow\n4. Tempo, Rhythm & Groove: The slow pulse follows the piano chords.\n8. Instrumentation: Piano supplies harmony.\n21. Lyrical Evocation Tags:\n22. Lyrical Evocation: Lyrics unavailable';
 const correctedDraft = completeDraft.replace('Piano plays.', 'Piano anchors the harmony with clipped chords.');
 const review = async (output: string | Error) => splitResearch((await generateMusicAnnotation(request,20,async(r:any)=>{
   if (r.config.responseMimeType) return {text:fullRaw};

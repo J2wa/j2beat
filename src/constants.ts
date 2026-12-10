@@ -106,7 +106,7 @@ Tag the tempo, rhythmic feel, and groove elements.
 
 ### ## 4. Tempo, Rhythm & Groove
 
-Explain the pulse, subdivisions, accents, syncopation, and how bass and percussion relate where audible. Mark estimated BPM as approximate and omit it when the pulse cannot be established.
+State the tempo category directly in the description and include an approximate BPM when supported. Explain the pulse, subdivisions, accents, syncopation, and how bass and percussion relate where audible.
 
 * *Example:* "It's mid-tempo with a straight beat. The bass repeats a short pattern with the kick, and the snare keeps the backbeat."
 
@@ -131,7 +131,7 @@ Tag the dominant and key supporting instruments in the track.
 
 ### ## 8. Instrumentation
 
-Explain the arrangement role of each prominent part, such as sustaining harmony, anchoring the pulse, answering the vocal, or filling gaps. Leave how the sound is performed to Playing Style.
+Explain the arrangement role of every tagged part, such as sustaining harmony, anchoring the pulse, answering the vocal, or filling gaps. When clear, distinguish male-sounding and female-sounding vocal parts and explain what each contributes. Leave how the sound is performed to Playing Style.
 
 * *Example:* "Piano carries the chords and guitar fills the gaps between vocal lines. Bass and drums keep the beat steady."
 

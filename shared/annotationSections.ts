@@ -64,7 +64,9 @@ export const SECTION_GROUPS: readonly SectionGroup[] = [
 
 export const SECTION_TYPES: readonly string[] = SECTION_GROUPS.flatMap(group => group.sections.map(([type]) => type));
 
+export const OUTRO_LABEL = 'outro';
+
 export const SECTION_NAMING_RULES = `SECTION LABELS
-Choose an approved label by audible musical function. Use the most specific supported label, with "section" as the fallback. Start at 0:00 even if the music enters later. Describe a delayed entrance when audible. Intro and outro are optional functions, not required positions. The first row can be a chorus or other principal section. The last row can be any supported section; describe how the recording actually ends in its narrative.
+Choose an approved label by audible musical function. Use the most specific supported label, with "section" as the fallback. Start at 0:00 even if the music enters later. Describe a delayed entrance when audible. The first row can be a chorus or other principal section. Always label the final timeline row Outro, including an abrupt ending or a single-section recording. Keep the observed boundary and describe how the recording actually ends. Do not add a row or invent a closing passage just to use the label.
 Give discernible returns their own rows and reuse the same structural label when the musical function returns. Avoid numbered or improvised labels. Write each row as a standalone description, including any audible variation, without referring the reader to an earlier row.
 ${SECTION_GROUPS.map(({label, sections}) => `${label}\n${sections.map(([type, cue]) => `- ${type}: ${cue}`).join('\n')}`).join('\n')}`;

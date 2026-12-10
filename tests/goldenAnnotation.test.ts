@@ -2,15 +2,48 @@ import assert from 'node:assert/strict';
 import { SECTION_TYPES } from '../shared/annotationSections.ts';
 import { MANUAL_MODE_PROMPT } from '../shared/manualMode.ts';
 import { SYSTEM_PROMPT } from '../src/constants.ts';
+import { parseAnnotation } from '../shared/annotationParser.ts';
+import { finishGeneratedAnnotation, reconcileGeneratedMatrix } from '../shared/globalMatrix.ts';
 
 assert.equal(new Set(SECTION_TYPES).size, 47);
 for (const prompt of [SYSTEM_PROMPT, MANUAL_MODE_PROMPT]) {
   for (const label of SECTION_TYPES) assert.ok(prompt.includes(`- ${label}: `));
   assert.match(prompt, /Start at 0:00 even if the music enters later/);
-  assert.match(prompt, /Intro and outro are optional/);
+  assert.match(prompt, /Always label the final timeline row Outro/);
   assert.match(prompt, /describe how the recording actually ends/);
+  assert.match(prompt, /three to five complete sentences/);
+  assert.match(prompt, /Every tag must be explicitly named and explained/);
+  assert.match(prompt, /male-sounding lead vocals, female-sounding lead vocals/);
   assert.match(prompt, /without guessing gender or identity/);
   assert.match(prompt, /one complete sentence describing the memorable melodic phrase/);
   assert.match(prompt, /exactly N\/A.*leave their tag lists empty/);
 }
+const text = `Timeline Sections
+- **Start Time:** 0:00
+- **Section Type:** verse
+- **Narrative Description:** The pulse starts at once.
+- **Start Time:** 0:27
+- **Section Type:** chorus
+- **Narrative Description:** The last word cuts off sharply.
+
+Global Musical Matrix
+3. Tempo, Rhythm & Groove Tags: Mid-tempo, Steady, Swing
+4. Tempo, Rhythm & Groove: The bass and kick maintain a steady pulse.
+7. Instrumentation Tags: Male-sounding lead vocals, Female-sounding backing vocals, Choir
+8. Instrumentation: The male-sounding lead vocals carry the main melody. The female-sounding backing vocals answer the last line and extend its cadence.
+22. Lyrical Evocation: The singer considers the cost of leaving home. [1](<https://example.test/song>)
+
+Song title: Test track`;
+const completed = finishGeneratedAnnotation(text, 102);
+const parsed = parseAnnotation(completed);
+assert.deepEqual(parsed.sections.map(section => [section.startTime, section.type]), [['0:00', 'verse'], ['0:27', 'outro']]);
+assert.equal(parsed.sections.at(-1)?.description, 'The last word cuts off sharply.');
+assert.equal(parsed.globalMetadata.tempoRhythmGrooveTags, 'Mid-tempo, Steady');
+assert.match(parsed.globalMetadata.tempoRhythmGroove!, /mid-tempo pace, approximately 102 BPM/);
+assert.equal(parsed.globalMetadata.instrumentationTags, 'Male-sounding lead vocals, Female-sounding backing vocals');
+assert.equal(parsed.globalMetadata.lyrics, 'The singer considers the cost of leaving home. [1](<https://example.test/song>)');
+assert.equal(parsed.globalMetadata.songTitle, 'Test track');
+assert.equal(finishGeneratedAnnotation(completed, 102), completed);
+assert.equal(reconcileGeneratedMatrix({tempoRhythmGroove:'The phrasing is unmetered.'}).tempoRhythmGroove, 'The overall tempo could not be established. The phrasing is unmetered.');
+assert.equal(reconcileGeneratedMatrix({tempoRhythmGroove:'The very slow pulse leaves room for long guitar notes.', tempoRhythmGrooveTags:'Slow, Very Slow'}).tempoRhythmGrooveTags, 'Very Slow');
 console.log('Passed 47-label vocabulary, and shared Golden Annotation prompt rules.');

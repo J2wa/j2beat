@@ -7,6 +7,7 @@ import { DEFAULT_MODEL, GEMINI_FLASH_LITE_MODEL, isModelId } from '../shared/mod
 import { MANUAL_MODE_PROMPT } from '../shared/manualMode.js';
 import { hasLyricalTheme } from '../shared/goldenAnnotation.js';
 import { attachResearch } from '../shared/research.js';
+import { finishGeneratedAnnotation } from '../shared/globalMatrix.js';
 import { completeLyricalEvocationInDraft } from '../server/lyricalEvocation.js';
 import { researchSong } from '../server/songResearch.js';
 export const config = {maxDuration:120};
@@ -38,6 +39,6 @@ export default async function handler(req:any,res:any) {
    research: lyricResearch,
    allowDraftWithoutEvidence: false,
  });
- return res.status(200).json({text:attachResearch(completed, lyricResearch)});
+ return res.status(200).json({text:attachResearch(finishGeneratedAnnotation(completed), lyricResearch)});
  }catch(error){if (error instanceof AnalysisError) return res.status(error.status).json({error:error.message}); return res.status(502).json({error:'Writing failed. Your input sheet is unchanged. Please retry.'});}
 }

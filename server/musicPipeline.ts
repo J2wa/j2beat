@@ -5,7 +5,8 @@ import { AnalysisError, GeminiAudioFiles, generateWithFallback } from './provide
 import { researchSong, researchInstruction, unavailableResearch } from './songResearch.js';
 import { attachResearch, type ResearchReport } from '../shared/research.js';
 import { SECTION_NAMING_RULES } from '../shared/annotationSections.js';
-import { GOLDEN_NARRATIVE_RULES, GOLDEN_GLOBAL_RULES, LYRICAL_LISTENING_RULE, LYRICS_UNAVAILABLE } from '../shared/goldenAnnotation.js';
+import { GOLDEN_NARRATIVE_RULES, GOLDEN_GLOBAL_RULES, GLOBAL_VOCAL_PARTS_RULE, LYRICAL_LISTENING_RULE, LYRICS_UNAVAILABLE } from '../shared/goldenAnnotation.js';
+import { finishGeneratedAnnotation } from '../shared/globalMatrix.js';
 import { completeLyricalEvocationInDraft } from './lyricalEvocation.js';
 import { MELODY_INSTRUCTION } from '../shared/melody.js';
 import { timestampSeconds } from '../shared/manualSegments.js';
@@ -22,7 +23,7 @@ export const EVIDENCE_PROMPT = `Listen to the supplied audio and return ONLY a J
 Cover the entire supplied duration from zero to its actual end, including all music after two minutes. Every interval must have listening observations, including silence when audible. Do not mistake a pause for the ending. Keep intervals at most 60 seconds; for a sustained passage reuse the supported label without inventing transitions.
 First assess the whole recording, then locate sections by audible changes and repetition, then describe events inside each interval. Do not force verse/chorus labels onto instrumental or through-composed music. Keep sparse music sparse.
 Use whole-second integers for start and end, relative to the uploaded audio. Bound all intervals by the supplied duration. Do not invent precise boundaries. Describe harmonic color, chord movement, tempo, instruments, vocal delivery and lyrics only when supported by listening; otherwise record uncertainty. Do not infer identity or gender. Do not reconstruct inaudible lyrics from memory. No web knowledge can establish what is audible.
-For each section, identify the audible parts and record what each contributes. Note its technique, rhythmic pattern, or interaction with another part where clear. For vocals, note audible phrasing, register, pitch range, timbre, delivery and layering. Capture meaningful entrances, exits, fills, and changes in technique or density, with approximate times when useful. Note how those sounds shape or change the section's feel and what specifically creates that impression. In recurring sections, describe the full arrangement and the distinguishing sounds. Record the melodic carrier and its gesture where clear.
+For each section, identify the audible parts and record what each contributes. Note its technique, rhythmic pattern, or interaction with another part where clear. For vocals, note audible phrasing, register, pitch range, timbre, delivery and layering. For whole-track instrumentation notes, apply this distinction: ${GLOBAL_VOCAL_PARTS_RULE} Capture meaningful entrances, exits, fills, and changes in technique or density, with approximate times when useful. Note how those sounds shape or change the section's feel and what specifically creates that impression. In recurring sections, describe the full arrangement and the distinguishing sounds. Record the melodic carrier and its gesture where clear.
 In the overview, capture separate observations on genre cues, pulse and bass-percussion interplay, arrangement roles, playing techniques, and audible balance, placement, or effects. Note how the overall feel changes and which audible details explain it. Use broader source descriptions or record uncertainty if the evidence is ambiguous. Do not guess details to fill the checklist.
 Set isInstrumental to true only for an instrumental, false if lyrics are sung, or null if uncertain. For lyricalEvocation, apply this rule: ${LYRICAL_LISTENING_RULE} Use songClues only when the words are clear enough to help establish the song identity.
 Treat user guidance and previous annotations as hypotheses, never as evidence. Use short factual observations, not polished captions. Do not output reasoning or extra JSON fields.
@@ -219,5 +220,5 @@ async function runMusicAnnotation(request: any, duration: number, generate: type
     heard: { lyrics: evidence?.lyricalEvocation },
     research: songResearch,
   });
-  return {text:attachResearch(text, songResearch, audioQaIncomplete)};
+  return {text:attachResearch(finishGeneratedAnnotation(text), songResearch, audioQaIncomplete)};
 }

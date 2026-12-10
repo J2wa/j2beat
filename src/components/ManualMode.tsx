@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { ArrowLeft, ArrowRight, Check, Flag, Play, Sparkles, X } from 'lucide-react';
 import { parseMusicSuggestions, addConfirmedInstrument, type MusicSuggestion } from '../../shared/musicSuggestions';
 import { parseGlobalSuggestions, type GlobalSuggestion, type GlobalSuggestionField, type GlobalSuggestions } from '../../shared/globalSuggestions';
-import { SECTION_GROUPS, SECTION_TYPES } from '../../shared/annotationSections';
+import { OUTRO_LABEL, SECTION_GROUPS, SECTION_TYPES } from '../../shared/annotationSections';
 import { TEMPO_BUCKETS } from '../../shared/goldenAnnotation';
 import { mergeSplitMarks, displayTimestamp, timestampSeconds } from '../../shared/manualSegments';
 import { splitResearch, researchAsMarkdown } from '../../shared/research';
@@ -282,7 +282,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
     rows.forEach((row, index) => {
       const time = row.start;
       if (sectionEnd(rows, index, duration) - starts[index] > 60) gaps.push({message: `${time}: split this section into parts of 60 seconds or less.`, step: 0});
-      if (!useAudio && !row.type) gaps.push({message: `${time}: choose a section type.`, step: 0});
+      if (!useAudio && index < rows.length - 1 && !row.type) gaps.push({message: `${time}: choose a section type.`, step: 0});
       const written = review.sections.find(item => timestampSeconds(item.startTime) === starts[index]);
       if (!itemList(useAudio ? written?.instruments ?? row.instruments : row.instruments).length && !/^silence$/i.test(row.type)) {
         gaps.push({message: `${time}: name the instruments you can hear, or enter “None” for a quiet section.`, step: 1, section: index});
@@ -333,7 +333,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
     if (file && Number.isFinite(time)) onSeek(time);
   }
 
-  const rowLabel = (row: ManualRow, index: number) => row.type || `Section ${index + 1}`;
+  const rowLabel = (row: ManualRow, index: number) => index === rows.length - 1 ? 'Outro' : row.type || `Section ${index + 1}`;
   const noteField = (key: 'parts' | 'vocals' | 'melody' | 'changes', label: string, hint: string, bookRows = 2) => (
     <label className="guide-field">
       <span>{label}</span>
@@ -403,7 +403,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
                               <input aria-label={`Section ${index + 1} start time`} value={row.start} onChange={event => updateRow(index, 'start', event.target.value)} />
                               <button type="button" className="aces-button aces-button--text" aria-label={`Seek to section ${index + 1}`} disabled={!file || !Number.isFinite(starts[index])} onClick={() => seek(starts[index])}><Play size={15}/></button>
                             </div>
-                            <select aria-label={`Section ${index + 1} type`} value={row.type} onChange={event => updateRow(index, 'type', event.target.value)}>
+                            <select aria-label={`Section ${index + 1} type`} value={index === rows.length - 1 ? OUTRO_LABEL : row.type} disabled={index === rows.length - 1} onChange={event => updateRow(index, 'type', event.target.value)}>
                               <option value="">Choose type</option>
                               {row.type && !SECTION_TYPES.includes(row.type) && <option value={row.type}>{row.type} (saved)</option>}
                               {SECTION_GROUPS.map(({label, sections}) => <optgroup key={label} label={label}>

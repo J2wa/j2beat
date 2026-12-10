@@ -56,9 +56,9 @@ OUTPUT FORMAT (return valid JSON ONLY):
   ],
   "global": {
     "genreEraSceneTags": "comma-separated tags",
-    "genreEraScene": "complete sentences (add inline citations from search if used)",
+    "genreEraScene": "developed paragraph with concrete arrangement evidence (add inline citations from search if used)",
     "tempoRhythmGrooveTags": "include Tempo bucket (Very Slow/Slow/Mid-tempo/Upbeat/Fast/Very Fast), other groove tags",
-    "tempoRhythmGroove": "complete sentences",
+    "tempoRhythmGroove": "explicit tempo class and supported approximate BPM, then explain pulse, accents, subdivisions and interplay",
     "harmonyChordsKeyTags": "",
     "harmonyChordsKey": "",
     "instrumentationTags": "",
@@ -90,7 +90,7 @@ CRITICAL:
 - Start first section at "0:00". Preserve every section interval from Structure Specialist in chronological order. No interval > 60s.
 - No parentheses anywhere in descriptions or prose (except markdown citation links like [1](https://...)).
 - Every tagged instrument in a section MUST be explained in its description, and every instrument named in the description MUST be in Instruments.
-- Never use gendered vocal labels (use Lead vocals, Backing vocals, Vocal harmony, Rap vocals).
+- Use role-only vocal labels in timeline sections. For Global Instrumentation, follow the audible vocal-part distinctions in the whole-song checklist.
 - Final section description MUST describe how the recording actually ends.`;
 
 function alignSpecialistBundle(bundle: SwarmListeningBundle) {

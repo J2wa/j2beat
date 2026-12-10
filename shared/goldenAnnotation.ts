@@ -1,4 +1,14 @@
 export const TEMPO_BUCKETS = ['Very Slow', 'Slow', 'Mid-tempo', 'Upbeat', 'Fast', 'Very Fast'] as const;
+export type TempoBucket = typeof TEMPO_BUCKETS[number];
+
+export function bpmToTempoBucket(bpm: number): TempoBucket {
+  if (bpm < 60) return 'Very Slow';
+  if (bpm < 85) return 'Slow';
+  if (bpm < 115) return 'Mid-tempo';
+  if (bpm < 135) return 'Upbeat';
+  if (bpm < 165) return 'Fast';
+  return 'Very Fast';
+}
 
 export const LYRICS_UNAVAILABLE = 'Lyrics unavailable';
 export const isLyricsUnavailable = (value?: string) => /^lyrics unavailable\.?$/i.test(value?.trim() ?? '');
@@ -12,12 +22,16 @@ Write each section narrative in complete, standalone sentences. Describe what ea
 Match section instrument tags and narrative parts in both directions. Aim for four to six foundational parts when that many are clearly audible; use fewer for sparse sections. Include an audible vocal part in both fields, using a role such as lead vocals, rap vocals, or backing vocals without guessing gender or identity. Preserve brief events in the narrative and describe the actual ending in the last row.
 Use concise section-specific mood or energy tags. Leave out genre names and contradictory mood tags.`;
 
+export const GLOBAL_VOCAL_PARTS_RULE = `In Global Instrumentation only, distinguish clearly audible parts with role-specific labels such as male-sounding lead vocals, female-sounding lead vocals, or female-sounding backing vocals. When both are clear, tag each separately and explain how each contributes or interacts. Use role-only labels and describe register or delivery when the distinction is uncertain. Treat these labels as audible qualities, never claims about a singer's identity or gender.`;
+
+export const GLOBAL_MATRIX_PROSE_RULE = `Write a developed, evidence-based paragraph of roughly three to five complete sentences for each applicable Global Musical Matrix description. The short segment narrative guidance does not limit these fields. Explain what happens, what supports the observation, and how it contributes or changes across the track when relevant. Use fewer sentences when the evidence is limited. Every tag must be explicitly named and explained in the matching description using the same recognizable term. Write the description first, then keep only the tags you can explain with specific evidence. Avoid padding, generic statements, and unverified claims.`;
+
 export const GOLDEN_GLOBAL_RULES = `GOLDEN WHOLE-SONG CHECKLIST
-Use keyword tags and complete descriptive sentences. Cover each field with the available evidence and mark uncertainty or missing facts without guessing.
+${GLOBAL_MATRIX_PROSE_RULE}
 - Genre, Era & Scene: give genre or subgenre and justify it from audible features. Include original release era and cultural scene where supported by reliable context. Distinguish the cultural scene from a listening setting and label stylistic resemblance as such.
-- Tempo, Rhythm & Groove: use a supported tempo bucket (${TEMPO_BUCKETS.join(' / ')}), describe the subdivision or accents, and explain how the parts create the groove.
+- Tempo, Rhythm & Groove: explicitly state the supported tempo bucket (${TEMPO_BUCKETS.join(' / ')}) in the description as well as the tags. Include an approximate BPM when supported and name material changes in pace or feel. Describe subdivisions or accents and explain how the parts create the groove. If tempo cannot be established, say so in the description.
 - Harmony, Chords & Key: describe harmonic color and chord movement. Give a named key or chord sequence only when established from reliable evidence for this recording. Otherwise describe supported major or minor color or leave the tonal center uncertain.
-- Instrumentation and Playing Style: identify what plays and each part's arrangement role in Instrumentation. Explain audible performance techniques in Playing Style.
+- Instrumentation and Playing Style: identify what plays and each part's arrangement role in Instrumentation. Explain audible performance techniques in Playing Style. ${GLOBAL_VOCAL_PARTS_RULE}
 - Wow Factor: name a specific standout and why. If nothing stands out, say so in a sentence.
 - Emotion, Vibe & Setting: address the emotion, the atmosphere and what makes it feel that way, and a plausible listening setting.
 - Mix & Production: describe audible foreground and background balance, width and space, notable effects, and stereo movement when present.
