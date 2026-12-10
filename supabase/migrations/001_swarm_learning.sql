@@ -167,3 +167,10 @@ SELECT
   'system',
   now()
 WHERE NOT EXISTS (SELECT 1 FROM swarm_playbooks);
+
+-- Ensure serial sequence advances past the seeded version so future candidates start at v2.
+SELECT setval(
+  pg_get_serial_sequence('swarm_playbooks', 'version'),
+  COALESCE((SELECT MAX(version) FROM swarm_playbooks), 1),
+  true
+);
