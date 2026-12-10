@@ -652,35 +652,6 @@
   margin-left: auto;
 }
 
-.annotation-mode-picker.annotation-mode-picker--compact {
-  margin-bottom: 16px;
-  gap: 10px;
-}
-
-.annotation-mode-picker--compact button {
-  min-height: 46px;
-  padding: 10px 16px;
-  border-radius: 11px;
-  flex-direction: row;
-  align-items: center;
-}
-
-.annotation-mode-picker--compact button .mode-icon {
-  width: 28px;
-  height: 28px;
-  font-size: 14px;
-  border-radius: 7px;
-}
-
-.annotation-mode-picker--compact button strong {
-  font-size: 15px;
-}
-
-.annotation-mode-picker--compact button span:not(.mode-icon),
-.annotation-mode-picker--compact button small {
-  display: none;
-}
-
 @media (max-width: 760px) {
   .guide-steps {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -719,9 +690,5 @@
   .guide-group-toggle,
   .guide-group-body {
     padding-inline: 16px;
-  }
-
-  .annotation-mode-picker.annotation-mode-picker--compact {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

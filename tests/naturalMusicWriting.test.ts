@@ -34,9 +34,9 @@ assert.ok(!accessed.includes('active_profile') && !accessed.includes('annotation
 assert.match(html,/Natural writing is automatic/);
 assert.doesNotMatch(html,/model-select|swarm-mode-select|Paid Gemini API key/);
 assert.ok(!accessed.includes('aces_music_model'));
-assert.match(html,/aria-pressed="true"[^>]*>Mode 1 \(A1\)<\/button>/);
-assert.match(html,/>Mode 2 \(A2\)<\/button>/);
-assert.match(html,/disabled=""[^>]*>Mode 3 \(B1\)<\/button>/);
+assert.match(html,/aria-pressed="true"[^>]*><span[^>]*><strong>Mode 1 \(A1\)<\/strong>/);
+assert.match(html,/<strong>Mode 2 \(A2\)<\/strong>/);
+assert.match(html,/disabled=""[^>]*><span[^>]*><strong>Mode 3 \(B1\)<\/strong>/);
 assert.match(html,/Simple language/);
 assert.match(html,/Detailed segmentation/);
 console.log('Passed independently shuffled segment cues, shared natural-writing policy, removed runtime sentence banks, and rendered Studio without template controls or stale preference reads.');

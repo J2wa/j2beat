@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { AudioLines, Upload, Play, Pause, RotateCcw, RotateCw, Repeat2, Volume2, VolumeX, X, Link2 } from 'lucide-react';
+import { AudioLines, ChevronDown, Upload, Play, Pause, RotateCcw, RotateCw, Repeat2, Volume2, VolumeX, X, Link2 } from 'lucide-react';
 import type { AcousticFingerprint } from '../../shared/swarmTypes';
 import { extractAcousticFingerprint } from '../utils/acousticFingerprint';
 import { Button } from './BrandSystem';
@@ -171,10 +171,17 @@ export function MusicPlayer(p: Props) {
  return <>
  <section className={`track-panel ${dragging?'is-dragging':''}`} aria-label="Audio player" onDragOver={e=>{e.preventDefault();setDragging(true);}} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragging(false);}} onDrop={e=>{e.preventDefault();setDragging(false);if(!p.busy && e.dataTransfer.files[0])p.onFile(e.dataTransfer.files[0]);}}>
    <input ref={picker} type="file" accept="audio/*" hidden aria-label="Upload audio file" onChange={e=>{if(!p.busy && e.target.files?.[0])p.onFile(e.target.files[0]);e.target.value='';}}/>
-   <div className="track-heading"><div className={`track-art ${p.isPlaying?'playing':''}`}><AudioLines size={28}/></div><div className="track-title"><span className="muted small">{p.file?'Current track':'Audio workspace'}</span><h2>{p.file?p.file.name.replace(/\.[^.]+$/,''):'Add a track'}</h2>{p.file&&<p className="muted small">{formatTime(p.duration)} <span>·</span> {(p.file.size/1048576).toFixed(1)} MB <span>·</span> {p.file.name.split('.').pop()?.toUpperCase()}</p>}</div>{p.file && <div className="track-replace-actions">
+   <div className="track-heading">
+     <div className={`track-art ${p.isPlaying ? 'playing' : ''}`}><AudioLines size={23} aria-hidden="true" /></div>
+     <div className="track-title">
+       <h2 title={p.file?.name}>{p.file ? p.file.name.replace(/\.[^.]+$/, '') : 'Add a track'}</h2>
+       {p.file && <p className="muted small">{formatTime(p.duration)} <span>·</span> {(p.file.size / 1048576).toFixed(1)} MB <span>·</span> {p.file.name.split('.').pop()?.toUpperCase()}</p>}
+     </div>
+     {p.file && <div className="track-replace-actions">
      <Button disabled={p.busy} onClick={() => picker.current?.click()}><Upload /> Replace audio</Button>
      {p.linkImport && <Button aria-expanded={showLinkImport} aria-controls="track-link-panel" disabled={p.busy} onClick={() => setShowLinkImport(open => !open)}><Link2 /> Import from Spotify</Button>}
-   </div>}</div>
+     </div>}
+   </div>
    {p.file ? <>
    <div ref={waveformRef} className={`waveform-wrap ${hasSegments ? 'waveform-wrap--segmented' : ''} ${dragState ? 'is-adjusting-boundary' : ''}`} onPointerMove={e=>{const r=e.currentTarget.getBoundingClientRect();setHoverTime(Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*p.duration);}} onPointerLeave={()=>{setHoverTime(null);setHoveredRegionIdx(null);}}>
     {hasSegments && (
@@ -351,71 +358,77 @@ export function MusicPlayer(p: Props) {
     <input className={`wave-seek ${hasSegments ? 'wave-seek--below-bands' : ''}`} type="range" aria-label="Seek audio waveform" aria-valuetext={formatTime(p.currentTime)} min={0} max={p.duration||1} step={.01} value={p.currentTime} disabled={!p.duration} onChange={e=>p.onSeek(Number(e.target.value))}/>
    </div>
    <div className="wave-times"><span>0:00</span><span>{formatTime(p.duration/4)}</span><span>{formatTime(p.duration/2)}</span><span>{formatTime(p.duration*3/4)}</span><span>{formatTime(p.duration)}</span></div>
-   {p.fingerprint && (
-     <div className="dsp-telemetry-strip" aria-label="Measured acoustic profile">
-       {p.fingerprint.estimatedBpm.bpm !== null && (
-         <span className="dsp-chip" title={`Estimated tempo (${p.fingerprint.estimatedBpm.confidence} confidence)`}>
-           <strong>{p.fingerprint.estimatedBpm.bpm} BPM</strong>
-           <small>{p.fingerprint.estimatedBpm.confidence}</small>
-         </span>
+   <div className="track-tools-row">
+     <details className="listening-tools">
+       <summary>Listening tools <ChevronDown aria-hidden="true" /></summary>
+       {p.fingerprint && (
+         <div className="dsp-telemetry-strip" aria-label="Measured acoustic profile">
+           {p.fingerprint.estimatedBpm.bpm !== null && (
+             <span className="dsp-chip" title={`Estimated tempo (${p.fingerprint.estimatedBpm.confidence} confidence)`}>
+               <strong>{p.fingerprint.estimatedBpm.bpm} BPM</strong>
+               <small>{p.fingerprint.estimatedBpm.confidence}</small>
+             </span>
+           )}
+           <span className="dsp-chip" title={`Stereo correlation ${p.fingerprint.stereo.correlation}`}>
+             <strong>{p.fingerprint.stereo.widthLabel}</strong>
+             <small>stereo · r={p.fingerprint.stereo.correlation}</small>
+           </span>
+           <span
+             className="dsp-chip"
+             title={`Sub ${Math.round(p.fingerprint.spectrum.sub * 100)}% · Bass ${Math.round(p.fingerprint.spectrum.bass * 100)}% · Mid ${Math.round(p.fingerprint.spectrum.mid * 100)}% · High ${Math.round(p.fingerprint.spectrum.high * 100)}%`}
+           >
+             <span className="dsp-spectrum" aria-hidden="true">
+               {[
+                 p.fingerprint.spectrum.sub,
+                 p.fingerprint.spectrum.bass,
+                 p.fingerprint.spectrum.mid,
+                 p.fingerprint.spectrum.high,
+               ].map((ratio, idx) => (
+                 <span
+                   key={idx}
+                   className="dsp-spectrum-bar"
+                   style={{ height: `${Math.max(22, Math.min(100, Math.round(ratio * 220)))}%` }}
+                 />
+               ))}
+             </span>
+             <strong>{p.fingerprint.spectrum.brightnessLabel}</strong>
+           </span>
+           <span className="dsp-chip" title={`Noise floor ${p.fingerprint.fidelity.noiseFloorDb} dB`}>
+             <strong>{p.fingerprint.fidelity.dynamicRangeDb} dB</strong>
+             <small>DR</small>
+           </span>
+           <span className="dsp-chip">
+             <strong>{p.fingerprint.ending.type}</strong>
+             <small>ending</small>
+           </span>
+         </div>
        )}
-       <span className="dsp-chip" title={`Stereo correlation ${p.fingerprint.stereo.correlation}`}>
-         <strong>{p.fingerprint.stereo.widthLabel}</strong>
-         <small>stereo · r={p.fingerprint.stereo.correlation}</small>
-       </span>
-       <span
-         className="dsp-chip"
-         title={`Sub ${Math.round(p.fingerprint.spectrum.sub * 100)}% · Bass ${Math.round(p.fingerprint.spectrum.bass * 100)}% · Mid ${Math.round(p.fingerprint.spectrum.mid * 100)}% · High ${Math.round(p.fingerprint.spectrum.high * 100)}%`}
-       >
-         <span className="dsp-spectrum" aria-hidden="true">
-           {[
-             p.fingerprint.spectrum.sub,
-             p.fingerprint.spectrum.bass,
-             p.fingerprint.spectrum.mid,
-             p.fingerprint.spectrum.high,
-           ].map((ratio, idx) => (
-             <span
-               key={idx}
-               className="dsp-spectrum-bar"
-               style={{ height: `${Math.max(22, Math.min(100, Math.round(ratio * 220)))}%` }}
-             />
-           ))}
-         </span>
-         <strong>{p.fingerprint.spectrum.brightnessLabel}</strong>
-       </span>
-       <span className="dsp-chip" title={`Noise floor ${p.fingerprint.fidelity.noiseFloorDb} dB`}>
-         <strong>{p.fingerprint.fidelity.dynamicRangeDb} dB</strong>
-         <small>DR</small>
-       </span>
-       <span className="dsp-chip">
-         <strong>{p.fingerprint.ending.type}</strong>
-         <small>ending</small>
-       </span>
-     </div>
-   )}
-   {!p.guided && <div className="marker-controls" aria-label="Segment split markers">
-    <div className="marker-actions"><Button disabled={!p.duration} onClick={()=>p.onMark(p.audioRef.current?.currentTime ?? p.currentTime)}>Mark split · {formatTime(p.currentTime)}</Button><Button disabled={!p.markers.length || p.busy} onClick={p.onUseMarkers}>{p.markersActionLabel || "Use in specific timestamps"}</Button><Button variant="text" disabled={!p.markers.length} onClick={p.onClearMarkers}>Clear markers</Button></div>
-    <p className="muted small">Seek on the waveform, then mark a split, or press M while listening. Times use whole seconds. 0:00 is included when adding to the form.</p>
-    <div className="marker-list" aria-label="Marked split times">{p.markers.map(time=><span className="marker-chip" key={time}><Button variant="text" onClick={()=>p.onSeek(time)} aria-label={`Seek to split ${formatTime(time)}`}>{formatTime(time)}</Button><Button variant="text" onClick={()=>p.onRemoveMarker(time)} aria-label={`Remove split ${formatTime(time)}`}><X size={14}/></Button></span>)}</div>
-    <span role="status" className="sr-only">{p.markers.length} split markers</span>
-   </div>
-   }
-   {p.segments.length>0&&<div className="segment-chips" aria-label="Jump to segment">{p.segments.map((s,i)=><button key={i} onClick={()=>{const parts=s.startTime.replace(/[\[\]]/g,'').split(':').map(Number);p.onSeek(parts[0]*60+parts[1]);}}>{s.startTime} <span>{s.type||s.sectionType||`Segment ${i+1}`}</span></button>)}</div>}
-   <div className="loop-controls"><span className="muted small">Loop selection</span><Button aria-pressed={loopStart!==null} disabled={!p.duration} onClick={()=>{setLoopStart(p.currentTime);setLoopEnd(null);p.onSeek(p.currentTime);}}>A {loopStart!==null?formatTime(loopStart):'Start'}</Button><Button aria-pressed={loopEnd!==null} disabled={loopStart===null || p.currentTime<=loopStart+.1} onClick={()=>setLoopEnd(p.currentTime)}>B {loopEnd!==null?formatTime(loopEnd):'End'}</Button>{loopStart!==null&&<Button variant="text" aria-label="Clear loop selection" onClick={()=>{setLoopStart(null);setLoopEnd(null);p.onRegionLoop?.(null);}}><X/></Button>}<span className="loop-state">{looped?'Loop active':''}</span><Button className="remove-track" disabled={p.busy} variant="text" onClick={p.onReset}><X/>Remove</Button></div>
-   <div className="player-shortcuts" aria-label="Keyboard shortcuts">
-     <span><kbd>Space</kbd> Play</span>
-     <span><kbd>←</kbd><kbd>→</kbd> ±5s</span>
-     <span><kbd>M</kbd> Mark split</span>
-     {p.segments.length > 0 && <span><kbd>J</kbd><kbd>K</kbd> Prev/Next</span>}
-     {p.segments.length > 0 && <span><kbd>L</kbd> Loop section</span>}
-     {hasSegments && <span>Drag dividers · Click band to loop</span>}
-     <span><kbd>⌘K</kbd> Commands</span>
+       {!p.guided && <div className="marker-controls" aria-label="Segment split markers">
+        <div className="marker-actions"><Button disabled={!p.duration} onClick={()=>p.onMark(p.audioRef.current?.currentTime ?? p.currentTime)}>Mark split · {formatTime(p.currentTime)}</Button><Button disabled={!p.markers.length || p.busy} onClick={p.onUseMarkers}>{p.markersActionLabel || "Use in specific timestamps"}</Button><Button variant="text" disabled={!p.markers.length} onClick={p.onClearMarkers}>Clear markers</Button></div>
+        <p className="muted small">Seek on the waveform, then mark a split, or press M while listening. Times use whole seconds. 0:00 is included when adding to the form.</p>
+        <div className="marker-list" aria-label="Marked split times">{p.markers.map(time=><span className="marker-chip" key={time}><Button variant="text" onClick={()=>p.onSeek(time)} aria-label={`Seek to split ${formatTime(time)}`}>{formatTime(time)}</Button><Button variant="text" onClick={()=>p.onRemoveMarker(time)} aria-label={`Remove split ${formatTime(time)}`}><X size={14}/></Button></span>)}</div>
+        <span role="status" className="sr-only">{p.markers.length} split markers</span>
+       </div>
+       }
+       {p.segments.length>0&&<div className="segment-chips" aria-label="Jump to segment">{p.segments.map((s,i)=><button key={i} onClick={()=>{const parts=s.startTime.replace(/[\[\]]/g,'').split(':').map(Number);p.onSeek(parts[0]*60+parts[1]);}}>{s.startTime} <span>{s.type||s.sectionType||`Segment ${i+1}`}</span></button>)}</div>}
+       <div className="loop-controls"><span className="muted small">Loop selection</span><Button aria-pressed={loopStart!==null} disabled={!p.duration} onClick={()=>{setLoopStart(p.currentTime);setLoopEnd(null);p.onSeek(p.currentTime);}}>A {loopStart!==null?formatTime(loopStart):'Start'}</Button><Button aria-pressed={loopEnd!==null} disabled={loopStart===null || p.currentTime<=loopStart+.1} onClick={()=>setLoopEnd(p.currentTime)}>B {loopEnd!==null?formatTime(loopEnd):'End'}</Button>{loopStart!==null&&<Button variant="text" aria-label="Clear loop selection" onClick={()=>{setLoopStart(null);setLoopEnd(null);p.onRegionLoop?.(null);}}><X/></Button>}<span className="loop-state">{looped?'Loop active':''}</span></div>
+       <div className="player-shortcuts" aria-label="Keyboard shortcuts">
+         <span><kbd>Space</kbd> Play</span>
+         <span><kbd>←</kbd><kbd>→</kbd> ±5s</span>
+         <span><kbd>M</kbd> Mark split</span>
+         {p.segments.length > 0 && <span><kbd>J</kbd><kbd>K</kbd> Prev/Next</span>}
+         {p.segments.length > 0 && <span><kbd>L</kbd> Loop section</span>}
+         {hasSegments && <span>Drag dividers · Click band to loop</span>}
+         <span><kbd>⌘K</kbd> Commands</span>
+       </div>
+     </details>
+     <Button disabled={p.busy} variant="text" aria-label="Remove track" onClick={p.onReset}><X aria-hidden="true" /> Remove</Button>
    </div>
    </> : <div className="track-source-options" role="group" aria-label="Ways to add a track">
-     <Button className="track-source-option" disabled={p.busy} onClick={() => picker.current?.click()}>
+     <Button className="track-source-option track-source-option--upload" disabled={p.busy} onClick={() => picker.current?.click()}>
        <span className="track-source-icon"><Upload aria-hidden="true" /></span>
        <strong>Upload audio</strong>
-       <span className="track-source-detail">Browse or drop an MP3, WAV, or AIFF file</span>
+       <span className="track-source-detail">Choose a file or drag it here</span>
      </Button>
      {p.linkImport && <Button className="track-source-option" aria-expanded={showLinkImport} aria-controls="track-link-panel" disabled={p.busy} onClick={() => setShowLinkImport(open => !open)}>
        <span className="track-source-icon"><Link2 aria-hidden="true" /></span>
@@ -426,11 +439,11 @@ export function MusicPlayer(p: Props) {
    {p.linkImport && <div ref={linkPanel} id="track-link-panel" className="track-link-import" hidden={!showLinkImport}>{p.linkImport}</div>}
    {p.importStatus}
  </section>
- <footer className={`player-dock ${p.file ? 'player-dock--floating' : ''}`} aria-label="Playback controls">
-  <div className="dock-track"><span className="dock-art"><AudioLines/></span><div><strong>{p.file?.name||'No track selected'}</strong><span>{p.isPlaying?'Playing':p.file?'Paused':'Add a track to begin'}</span></div></div>
+ {p.file && <footer className="player-dock player-dock--floating" aria-label="Playback controls">
+  <div className="dock-track"><span className="dock-art"><AudioLines aria-hidden="true" /></span><div><strong title={p.file.name}>{p.file.name}</strong><span>{p.isPlaying ? 'Playing' : 'Paused'}</span></div></div>
   <div className="dock-center"><div className="transport"><Button variant="text" disabled={!p.audioUrl} aria-label={`Skip back ${skipSeconds} seconds`} title={`Back ${skipSeconds} seconds`} onClick={()=>p.onSeek(p.currentTime-skipSeconds)}><RotateCcw/><span className="skip-label">{skipSeconds}</span></Button><Button className="play-button" variant="primary" disabled={!p.audioUrl} aria-label={p.isPlaying?'Pause audio':'Play audio'} onClick={p.onToggle}>{p.isPlaying?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</Button><Button variant="text" disabled={!p.audioUrl} aria-label={`Skip forward ${skipSeconds} seconds`} title={`Forward ${skipSeconds} seconds`} onClick={()=>p.onSeek(p.currentTime+skipSeconds)}><RotateCw/><span className="skip-label">{skipSeconds}</span></Button><Button className={repeat?'is-active':''} variant="text" aria-label="Repeat track" title="Repeat track" aria-pressed={repeat} disabled={!p.audioUrl} onClick={()=>setRepeat(!repeat)}><Repeat2/></Button></div><div className="dock-progress"><time>{formatTime(p.currentTime)}</time><input type="range" aria-label="Playback position" min={0} max={p.duration||1} step={.01} value={p.currentTime} disabled={!p.duration} onChange={e=>p.onSeek(Number(e.target.value))} style={{'--progress':`${progress}%`} as React.CSSProperties}/><time>{formatTime(p.duration)}</time></div></div>
   <div className="dock-tools"><label className="speed-control"><span className="sr-only">Playback speed</span><select aria-label="Playback speed" value={rate} disabled={!p.audioUrl} onChange={e=>setRate(Number(e.target.value))}>{[.5,.75,1,1.25,1.5,2].map(v=><option key={v} value={v}>{v}×</option>)}</select></label><Button variant="text" onClick={mute} aria-label={p.volume===0?'Unmute':'Mute'}>{p.volume===0?<VolumeX/>:<Volume2/>}</Button><input type="range" aria-label="Volume" min={0} max={1} step={.01} value={p.volume} onChange={e=>p.onVolume(Number(e.target.value))} style={{'--progress':`${p.volume*100}%`} as React.CSSProperties}/></div>
- </footer>
+ </footer>}
  {p.audioUrl&&<audio ref={p.audioRef} src={p.audioUrl} loop={repeat&&!looped} onTimeUpdate={update} onLoadedMetadata={p.onLoadedMetadata} onPlay={()=>p.onPlaying(true)} onPause={()=>p.onPlaying(false)} onRateChange={event=>setRate(event.currentTarget.playbackRate)} onEnded={()=>p.onPlaying(false)} onError={()=>p.onError('This audio format could not be played. Try an MP3 or WAV file.')} />}
  </>;
 }
