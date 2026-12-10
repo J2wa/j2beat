@@ -24,34 +24,38 @@ export function modelOrder(selected: ModelId = DEFAULT_MODEL): ModelId[] {
 }
 
 export type SwarmMode = 'a1' | 'a2' | 'b1' | 'legacy';
-export const DEFAULT_SWARM_MODE: SwarmMode = 'a1';
+export const DEFAULT_SWARM_MODE = 'a1';
 
 export const SWARM_MODE_OPTIONS = [
   {
     id: 'a1',
-    label: 'A1 · Parallel Hydrogen',
-    hint: '2× Hydrogen + Flash-Lite parallel listeners → Hydrogen writer (zero Neon spend)',
+    label: 'Mode 1 (A1)',
+    hint: 'Parallel listening with the standard writer.',
+    writer: GEMINI_HYDROGEN_MODEL,
     requiresNeonKey: false,
   },
   {
     id: 'a2',
-    label: 'A2 · Hydrogen + Lite Writer',
-    hint: '2× Hydrogen + Flash-Lite parallel listeners → Flash-Lite writer (lowest cost)',
+    label: 'Mode 2 (A2)',
+    hint: 'Parallel listening with a lower-cost writer.',
+    writer: GEMINI_FLASH_LITE_MODEL,
     requiresNeonKey: false,
   },
   {
     id: 'b1',
-    label: 'B1 · Neon Listener Only',
-    hint: '1× Neon audio listener → Hydrogen writer (best acoustics, no Neon writing cost)',
+    label: 'Mode 3 (B1)',
+    hint: 'Enhanced audio listening with the standard writer.',
+    writer: GEMINI_HYDROGEN_MODEL,
     requiresNeonKey: true,
   },
-  {
-    id: 'legacy',
-    label: 'Legacy',
-    hint: 'Original sequential single-model pipeline',
-    requiresNeonKey: false,
-  },
 ] as const;
+
+export type StudioMode = typeof SWARM_MODE_OPTIONS[number]['id'];
+
+export function normalizeStudioMode(value: unknown): StudioMode | undefined {
+  const mode = normalizeSwarmMode(value);
+  return mode === 'legacy' ? undefined : mode;
+}
 
 export function isSwarmMode(value: unknown): value is SwarmMode {
   return value === 'a1' || value === 'a2' || value === 'b1' || value === 'legacy';

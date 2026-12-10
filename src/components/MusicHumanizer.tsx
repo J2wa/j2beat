@@ -34,7 +34,7 @@ export function MusicHumanizer({text,model,disabled,onBusy,onApply}: Props) {
     <div className="section-heading"><div><h3>Humanize wording</h3><p className="field-hint">New results are humanized automatically. Preview another wording pass here, or revise a single description below. Timestamps, tags and melody fields stay locked.</p></div>
       <Button disabled={disabled || busy} onClick={run}>{busy ? 'Humanizing…' : 'Preview wording edits'}</Button>
     </div>
-    <p className="field-hint">Uses the selected AI model; provider charges may apply. No audio upload is needed. Review edits for meaning before applying.</p>
+    <p className="field-hint">Provider charges may apply. Review edits for meaning before applying.</p>
     {busy && <Button onClick={()=>controller.current?.abort()}>Cancel</Button>}
     {message && <p role="status">{message}</p>}
     {changes.length > 0 && <div className="humanizer-preview">

@@ -1,16 +1,15 @@
 import { AdminPaidModelControl } from './components/AdminPaidModelControl';
-import { PaidGeminiSettings } from './components/PaidGeminiSettings';
 import { SwarmEvolutionPanel } from './components/SwarmEvolutionPanel';
 import { DiffRevisionViewer, type RevisionSnapshot } from './components/DiffRevisionViewer';
 import { SegmentInstrumentPicker } from './components/SegmentInstrumentPicker';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
-import { setPaidGeminiKey, type PaidModelPolicyStatus } from './services/paidGemini';
+import type { PaidModelPolicyStatus } from './services/paidGemini';
 import { parseAnnotation, serializeAnnotation, isSectionUnsure, type AnnotationSection, type GlobalMetadata } from "./utils/annotationForm";
 import { ManualMode } from './components/ManualMode';
 import { AnnotationGuidelines } from './components/AnnotationGuidelines';
 import { importedAudioExpiresAt } from "../shared/importExpiry";
 import { attachResearch, splitResearch, researchAsMarkdown, type ResearchReport } from "../shared/research";
-import { DEFAULT_MODEL, DEFAULT_SWARM_MODE, GEMINI_NEON_MODEL, MODEL_OPTIONS, NEMOTRON_MODEL, SWARM_MODE_OPTIONS, isModelId, normalizeSwarmMode, type ModelId, type SwarmMode } from '../shared/models';
+import { DEFAULT_SWARM_MODE, GEMINI_NEON_MODEL, SWARM_MODE_OPTIONS, normalizeStudioMode, type StudioMode } from '../shared/models';
 import { lintAnnotation, type LintIssue } from '../shared/annotationLint';
 import type { AcousticFingerprint, LibraryRunSummary, SwarmRunMeta } from '../shared/swarmTypes';
 import { applyAllSafeLintFixes, applySingleLintFix, describeLintFix } from './utils/lintAutoFix';
@@ -49,7 +48,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { annotateAudio, annotateAudioSwarm, refineAnnotation } from "./services/geminiService";
+import { annotateAudioSwarm, refineAnnotation } from "./services/geminiService";
 import {
   fetchTeamLibrary,
   finalizeRun,
@@ -79,55 +78,12 @@ function stageIndexForMessage(stage: string): number {
   return 0;
 }
 
-function estimateRunCostRange(
-  model: ModelId,
-  swarmMode: SwarmMode,
-  durationSec: number,
-): { modeLabel: string; rangeLabel: string; note: string } {
-  if (model === NEMOTRON_MODEL) {
-    return {
-      modeLabel: 'Legacy · OpenRouter',
-      rangeLabel: 'Free tier',
-      note: 'Uses OpenRouter free tier without Gemini swarm passes.',
-    };
-  }
+function estimateRunCostRange(mode: StudioMode, durationSec: number): string {
+  const costs = { a1: [0.012, 0.029], a2: [0.008, 0.022], b1: [0.015, 0.038] };
   const mins = durationSec > 0 ? Math.max(1, durationSec / 60) : 3;
   const scale = Math.max(0.75, Math.min(1.9, mins / 3));
-  if (swarmMode === 'a2') {
-    const low = (0.008 * scale).toFixed(3);
-    const high = (0.022 * scale).toFixed(3);
-    return {
-      modeLabel: 'A2 · Hydrogen + Lite Writer',
-      rangeLabel: `~$${low}–$${high}`,
-      note: '2× Hydrogen + Flash-Lite cached listeners → Flash-Lite writer.',
-    };
-  }
-  if (swarmMode === 'b1') {
-    const low = (0.015 * scale).toFixed(3);
-    const high = (0.038 * scale).toFixed(3);
-    return {
-      modeLabel: 'B1 · Neon Listener Only',
-      rangeLabel: `~$${low}–$${high}`,
-      note: '1× Neon audio listener → Hydrogen writer (no Neon writing spend).',
-    };
-  }
-  if (swarmMode === 'legacy') {
-    const isNeon = model === GEMINI_NEON_MODEL;
-    const low = ((isNeon ? 0.015 : 0.005) * scale).toFixed(3);
-    const high = ((isNeon ? 0.038 : 0.014) * scale).toFixed(3);
-    return {
-      modeLabel: 'Legacy Pipeline',
-      rangeLabel: `~$${low}–$${high}`,
-      note: 'Sequential single-model pass + auto humanizer.',
-    };
-  }
-  const low = (0.012 * scale).toFixed(3);
-  const high = (0.029 * scale).toFixed(3);
-  return {
-    modeLabel: 'A1 · Parallel Hydrogen',
-    rangeLabel: `~$${low}–$${high}`,
-    note: '2× Hydrogen + Flash-Lite cached listeners → Hydrogen writer.',
-  };
+  const [low, high] = costs[mode].map(cost => (cost * scale).toFixed(3));
+  return `~$${low}–$${high}`;
 }
 
 /** Utility for Tailwind class merging */
@@ -204,26 +160,23 @@ const IMPORTED_TRACK_NOTE = "Audio imported. Analyze this track to generate its 
 export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user' }) {
   const [manualMode,setManualMode]=useState(false);
   const [manualMarks,setManualMarks]=useState<{id:number;times:number[]}>({id:0,times:[]});
-  const [preferredModel, setSelectedModel] = useState<ModelId>(() => {
-    try { const stored = localStorage.getItem('aces_music_model'); return isModelId(stored) ? stored : DEFAULT_MODEL; }
-    catch { return DEFAULT_MODEL; }
-  });
   const [sessionRole, setSessionRole] = useState<'admin' | 'user'>(userRole);
   useEffect(() => { setSessionRole(userRole); }, [userRole]);
   const isAdmin = sessionRole === 'admin';
   const [paidModelStatus, setPaidModelStatus] = useState<PaidModelPolicyStatus | null>(null);
-  const [geminiAccess, setGeminiAccess] = useState<{neon: boolean} | null>(null);
-  const serverNeonAvailable = Boolean(paidModelStatus?.serverNeonAvailable);
-  const neonAvailable = Boolean(geminiAccess?.neon === true || serverNeonAvailable);
-  const selectedModel = preferredModel === GEMINI_NEON_MODEL && !neonAvailable ? DEFAULT_MODEL : preferredModel;
-  const [preferredSwarmMode, setPreferredSwarmMode] = useState<SwarmMode | null>(() => {
-    try { return normalizeSwarmMode(localStorage.getItem('aces_music_swarm_mode')) ?? null; }
-    catch { return null; }
+  const studioNeonAvailable = paidModelStatus?.serverNeonAvailable === true;
+  const [preferredSwarmMode, setPreferredSwarmMode] = useState<StudioMode | undefined>(() => {
+    try { return normalizeStudioMode(localStorage.getItem('aces_music_swarm_mode')); }
+    catch { return undefined; }
   });
-  const defaultSwarmMode: SwarmMode = normalizeSwarmMode(paidModelStatus?.swarmMode) ?? DEFAULT_SWARM_MODE;
-  const requestedSwarmMode: SwarmMode = preferredSwarmMode ?? defaultSwarmMode;
-  const activeSwarmMode: SwarmMode = requestedSwarmMode === 'b1' && !neonAvailable ? DEFAULT_SWARM_MODE : requestedSwarmMode;
-  useEffect(() => () => setPaidGeminiKey(), []);
+  const requestedSwarmMode = preferredSwarmMode ?? normalizeStudioMode(paidModelStatus?.swarmMode) ?? DEFAULT_SWARM_MODE;
+  const activeMode = SWARM_MODE_OPTIONS.find(mode => mode.id === requestedSwarmMode && (!mode.requiresNeonKey || studioNeonAvailable))
+    ?? SWARM_MODE_OPTIONS[0];
+  const writingModel = activeMode.writer;
+  const selectSwarmMode = useCallback((mode: StudioMode) => {
+    setPreferredSwarmMode(mode);
+    try { localStorage.setItem('aces_music_swarm_mode', mode); } catch {}
+  }, []);
   const [view, setView] = useState<'workspace' | 'guidelines' | 'archive'>('workspace');
   const [archive, setArchive] = useState<Array<{id: string; name: string; text: string; date: string; audioPath?: string; expiresAt?: number; sourceUrl?: string; duration?: number}>>(() => {
     try { return JSON.parse(localStorage.getItem('aces_music_archive_v1') || '[]'); } catch { return []; }
@@ -689,11 +642,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     !isRefining &&
     !isHumanizing &&
     !isSurgicalBusy &&
-    (selectedModel === GEMINI_NEON_MODEL
-      ? neonAvailable
-      : activeSwarmMode === 'b1' && selectedModel !== NEMOTRON_MODEL
-        ? neonAvailable
-        : serviceReady === true),
+    (activeMode.requiresNeonKey ? studioNeonAvailable : serviceReady === true),
   );
 
   const handleProcess = async () => {
@@ -706,7 +655,6 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     }
 
     const compiledGuidance = compileCreativeGuidance();
-    const useSwarm = activeSwarmMode !== 'legacy' && selectedModel !== NEMOTRON_MODEL;
 
     setGuidanceDialog(null);
     setCreativeGuidance(compiledGuidance);
@@ -722,47 +670,22 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     currentArchiveId.current = null;
     try {
       setHumanizationNotice("");
-      let annotation: string;
-      if (useSwarm) {
-        const swarmRes = await annotateAudioSwarm(file, {
-          isSimplified,
-          creativeGuidance: compiledGuidance,
-          audioDuration: duration,
-          model: selectedModel,
-          swarmMode: activeSwarmMode,
-          acousticFingerprint,
-        });
-        annotation = swarmRes.text;
-        setCurrentRunId(swarmRes.runId);
-        setInitialAiDraft(annotation);
-        setRevisionHistory([{ id: `rev-${Date.now()}-init`, label: 'Initial AI Draft', timestamp: Date.now(), text: annotation }]);
-        setSwarmMeta(swarmRes.swarmMeta ?? null);
-        if (swarmRes.swarmMeta) {
-          setHumanizationNotice(
-            swarmRes.swarmMeta.humanizedAutomatically
-              ? `Swarm ${swarmRes.swarmMeta.swarmMode} (${swarmRes.swarmMeta.orchestratorModel}) finished & polished wording. Est. $${swarmRes.swarmMeta.estimatedCostUsd.toFixed(3)}.`
-              : `Swarm ${swarmRes.swarmMeta.swarmMode} (${swarmRes.swarmMeta.orchestratorModel}) completed. Est. $${swarmRes.swarmMeta.estimatedCostUsd.toFixed(3)}.`,
-          );
-        }
-      } else {
-        const draft = await annotateAudio(
-          file,
-          isSimplified,
-          isHighAccuracy,
-          compiledGuidance,
-          duration,
-          selectedModel,
-        );
-        const draftId = saveAnnotation(draft, file, duration); // Keep a completed draft if the page closes during the wording pass.
-        setAnalysisStage("Humanizing wording");
-        const polished = await automaticallyHumanize(draft,selectedModel);
-        annotation = polished.text;
-        setHumanizationNotice(polished.notice);
-        setCurrentRunId(null);
-        setInitialAiDraft(annotation);
-        setRevisionHistory([{ id: `rev-${Date.now()}-init`, label: 'Initial AI Draft', timestamp: Date.now(), text: annotation }]);
-        setSwarmMeta(null);
-        currentArchiveId.current = draftId;
+      const swarmRes = await annotateAudioSwarm(file, {
+        isSimplified,
+        creativeGuidance: compiledGuidance,
+        audioDuration: duration,
+        swarmMode: activeMode.id,
+        acousticFingerprint,
+      });
+      const annotation = swarmRes.text;
+      setCurrentRunId(swarmRes.runId);
+      setInitialAiDraft(annotation);
+      setRevisionHistory([{ id: `rev-${Date.now()}-init`, label: 'Initial AI Draft', timestamp: Date.now(), text: annotation }]);
+      setSwarmMeta(swarmRes.swarmMeta ?? null);
+      if (swarmRes.swarmMeta) {
+        const cost = swarmRes.swarmMeta.estimatedCostUsd.toFixed(3);
+        const completion = swarmRes.swarmMeta.humanizedAutomatically ? 'finished with polished wording' : 'completed';
+        setHumanizationNotice(`${activeMode.label} ${completion}. Est. $${cost}.`);
       }
       setCredits((prev) => prev - GENERATE_COST);
       setResult(annotation);
@@ -897,11 +820,11 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         isHighAccuracy,
         creativeGuidance,
         duration,
-        selectedModel,
+        writingModel,
       );
       saveAnnotation(draft, file, duration); // Keep a completed draft if the page closes during the wording pass.
       setAnalysisStage("Humanizing wording");
-      const polished = await automaticallyHumanize(draft,selectedModel);
+      const polished = await automaticallyHumanize(draft,writingModel);
       const refinedAnnotation = polished.text;
       setHumanizationNotice(polished.notice);
       setCredits((prev) => prev - REFINE_COST);
@@ -947,7 +870,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         totalDuration: duration,
         audioClip: clip,
         feedback: surgicalFeedback,
-        model: selectedModel,
+        model: writingModel,
       });
       commitAnnotationChange(res.text, `Clip Refine (Seg ${idx + 1})`);
       setHumanizationNotice(`Updated Segment ${idx + 1} (${res.modelUsed}, ~$${res.estimatedCostUsd.toFixed(4)}). Other segments left intact.`);
@@ -973,7 +896,6 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         initialText: initialAiDraft || result,
         finalText: result,
         isGold: markAsGold,
-        model: selectedModel,
       });
       setFinalizedResult(finalized);
       saveAnnotation(result, file, duration);
@@ -1105,9 +1027,28 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   }, []);
 
   const revisionBusy = isProcessing || isRefining || isHumanizing || importing || isSurgicalBusy || isFinalizing;
-  const runCostEstimate = useMemo(
-    () => estimateRunCostRange(selectedModel, activeSwarmMode, duration),
-    [selectedModel, activeSwarmMode, duration],
+  const runCostEstimate = estimateRunCostRange(activeMode.id, duration);
+  const modePicker = (
+    <div className="settings-field">
+      <span className="field-label">Analysis mode</span>
+      <div className="analysis-mode-buttons" role="group" aria-label="Analysis mode">
+        {SWARM_MODE_OPTIONS.map(mode => (
+          <Button
+            key={mode.id}
+            aria-pressed={activeMode.id === mode.id}
+            title={manualMode ? undefined : mode.hint}
+            disabled={revisionBusy || (mode.requiresNeonKey && !studioNeonAvailable)}
+            onClick={() => selectSwarmMode(mode.id)}
+          >
+            {mode.label}
+          </Button>
+        ))}
+      </div>
+      {!manualMode && <p className="field-hint">{activeMode.hint}</p>}
+      {paidModelStatus && !studioNeonAvailable && (
+        <p className="field-hint">Mode 3 (B1) requires studio setup. Ask the project owner to enable it.</p>
+      )}
+    </div>
   );
   const playingSegmentIndex = useMemo(() => {
     if (activeSegment && activeSegment.index >= 0) return activeSegment.index;
@@ -1174,7 +1115,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         id: 'analyze-track',
         group: 'Analysis',
         label: result ? 'Analyze track again' : 'Analyze track',
-        hint: runCostEstimate.modeLabel,
+        hint: activeMode.label,
         disabled: !canAnalyze,
         run: () => void handleProcess(),
       });
@@ -1195,12 +1136,9 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         id: `mode-${mode.id}`,
         group: 'Pipeline Mode',
         label: `Switch pipeline to ${mode.label}`,
-        hint: mode.requiresNeonKey && !neonAvailable ? 'Requires Neon key' : mode.hint,
-        disabled: isProcessing || isRefining || isHumanizing || (mode.requiresNeonKey && !neonAvailable),
-        run: () => {
-          setPreferredSwarmMode(mode.id);
-          try { localStorage.setItem('aces_music_swarm_mode', mode.id); } catch {}
-        },
+        hint: mode.requiresNeonKey && !studioNeonAvailable ? 'Requires studio setup' : mode.hint,
+        disabled: revisionBusy || (mode.requiresNeonKey && !studioNeonAvailable),
+        run: () => selectSwarmMode(mode.id),
       });
     });
 
@@ -1318,6 +1256,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
 
     return cmds;
   }, [
+    activeMode.label,
     annotationText,
     audioUrl,
     canAnalyze,
@@ -1339,16 +1278,16 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     isRefining,
     liveLintReport,
     markAsGold,
-    neonAvailable,
     research,
     result,
     revisionBusy,
     revisionHistory,
-    runCostEstimate.modeLabel,
     safeLintFixCount,
     sections,
     seekAndPlaySegment,
     seekTo,
+    selectSwarmMode,
+    studioNeonAvailable,
     togglePlay,
   ]);
   const matrixCount = useMemo(() => [
@@ -1515,7 +1454,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                     <div className="text-xs text-primary font-medium leading-relaxed markdown-body mt-1">
                       <AnnotationMarkdown text={item.desc} />
                     </div>
-                    <DescriptionRevision source={result} fieldId={proseFields.find(field=>field.label===item.category)?.id} label={item.category} model={selectedModel} disabled={revisionBusy} onBusy={setIsHumanizing} onApply={applyWordingResult} />
+                    <DescriptionRevision source={result} fieldId={proseFields.find(field=>field.label===item.category)?.id} label={item.category} model={writingModel} disabled={revisionBusy} onBusy={setIsHumanizing} onApply={applyWordingResult} />
                   </div>
                 )}
               </div>
@@ -1523,7 +1462,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         )}
       </div>
     </div>
-  ) : null, [result, isEditing, globalMetadata, proseFields, selectedModel, revisionBusy, applyWordingResult]);
+  ) : null, [result, isEditing, globalMetadata, proseFields, writingModel, revisionBusy, applyWordingResult]);
 
   const timelineView = useMemo(() => result && !isEditing && (
     sections.length > 0 && (
@@ -1672,7 +1611,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                 <p className="text-xs text-primary leading-relaxed font-medium">
                   {section.description}
                 </p>
-                <DescriptionRevision source={result} fieldId={proseFields.find(field=>field.label===`Section ${idx+1}: Narrative Description` || field.label===`Section ${idx+1}: Description`)?.id} label={`Segment ${idx+1} at ${section.startTime}`} model={selectedModel} disabled={revisionBusy} onBusy={setIsHumanizing} onApply={applyWordingResult} />
+                <DescriptionRevision source={result} fieldId={proseFields.find(field=>field.label===`Section ${idx+1}: Narrative Description` || field.label===`Section ${idx+1}: Description`)?.id} label={`Segment ${idx+1} at ${section.startTime}`} model={writingModel} disabled={revisionBusy} onBusy={setIsHumanizing} onApply={applyWordingResult} />
                 {surgicalIndex === idx && (
                   <div
                     className="surgical-refine-box"
@@ -1832,7 +1771,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       </div>
     )
   ), [result, isEditing, sections, duration, activeSegment?.index, playingSegmentIndex, quickTagsIdx, isPlaying, audioUrl,
-      seekAndPlaySegment, proseFields, selectedModel, revisionBusy, applyWordingResult,
+      seekAndPlaySegment, proseFields, writingModel, revisionBusy, applyWordingResult,
       swarmMeta, surgicalIndex, surgicalFeedback, isSurgicalBusy, file, globalMetadata,
       research, audioQaIncomplete, commitAnnotationChange, handleToggleSegmentInstrument, handleInsertTechniqueNote, launchClipRefineForSegment, currentTime]);
 
@@ -1840,7 +1779,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     <div className="app-shell">
       <Header view={view} onNavigate={setView} isAdmin={isAdmin} onOpenCommandPalette={() => setCommandPaletteOpen(true)} />
       <div className="page-title"><h1>{view === 'workspace' ? 'Studio' : view === 'archive' ? 'Library' : 'Guidelines'}</h1>{view === 'workspace' && <span className="small muted">{sections.length ? `${sections.length} segments` : 'Music annotation'}</span>}</div>
-      {serviceReady === false && selectedModel !== GEMINI_NEON_MODEL && !(activeSwarmMode === 'b1' && selectedModel !== NEMOTRON_MODEL && neonAvailable) && <p className="service-notice">Select Gemini 4 Neon or B1 (Neon Listener) with a paid key, or ask the project owner to configure keys for the other models.</p>}
+      {serviceReady === false && !activeMode.requiresNeonKey && <p className="service-notice">Standard analysis is unavailable. Ask the project owner to check the studio analysis service.</p>}
       {error && <div role="alert" className="error-notice">{error}</div>}
       {view === "guidelines" && <AnnotationGuidelines onOpenStudio={() => setView("workspace")} />}
       {view === 'archive' && <SectionContainer className="document-view"><p className="eyebrow"></p><h2>Saved annotations</h2><p>Annotations are saved in this browser. Unannotated imports expire after 24 hours. Successful analysis removes the stored audio and keeps the annotation.</p>
@@ -1969,15 +1908,14 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       {view === 'workspace' && isAdmin && <AdminPaidModelControl status={paidModelStatus} onChange={setPaidModelStatus}
         disabled={revisionBusy} />}
       {view === 'workspace' && isAdmin && <SwarmEvolutionPanel disabled={revisionBusy} />}
-      {view === 'workspace' && <PaidGeminiSettings access={geminiAccess} onAccessChange={setGeminiAccess}
-        serverNeonAvailable={serverNeonAvailable}
-        disabled={isProcessing || isRefining || isHumanizing} />}
       {view === 'workspace' && <section className={cn("annotation-mode-picker", manualMode && "annotation-mode-picker--compact")} aria-label="Choose annotation mode">
         <button type="button" aria-pressed={!manualMode} disabled={isProcessing||isRefining||isHumanizing} onClick={()=>setManualMode(false)}><span className="mode-icon">✦</span><div className="mode-copy"><strong>Automatic annotation</strong><span>Upload audio for multi-agent listening and structured drafting.</span></div><small>{!manualMode?'Active':'Switch'}</small></button>
         <button type="button" aria-pressed={manualMode} disabled={isProcessing||isRefining||isHumanizing} onClick={()=>setManualMode(true)}><span className="mode-icon">✎</span><div className="mode-copy"><strong>Manual annotation</strong><span>Mark sections and listening notes, then let AI assemble the draft.</span></div><small>{manualMode?'Active':'Switch'}</small></button>
       </section>}
       <ManualMode
-        neonAvailable={neonAvailable}
+        modePicker={modePicker}
+        listeningModel={activeMode.requiresNeonKey ? GEMINI_NEON_MODEL : writingModel}
+        writingModel={writingModel}
         active={manualMode && view === 'workspace'}
         marksRequest={manualMarks}
         playerMarks={splitMarkers}
@@ -2041,37 +1979,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       <main id="workspace" hidden={manualMode || view !== "workspace"} className="studio-grid">
         <section className="settings-panel" aria-labelledby="analysis-settings-title">
           <div className="settings-heading"><span className="section-eyebrow">Configure</span><h2 id="analysis-settings-title">Analysis settings</h2><p className="small muted">Choose how to describe this recording.</p></div>
-          <div className="settings-field">
-            <label className="field-label" htmlFor="model-select">Model</label>
-            <select id="model-select" value={selectedModel} disabled={isProcessing || isRefining || isHumanizing} onChange={e=>{
-              if (isModelId(e.target.value)) { setSelectedModel(e.target.value); try { localStorage.setItem('aces_music_model',e.target.value); } catch {} }
-            }}>{MODEL_OPTIONS.map(model=><option key={model.id} value={model.id} disabled={model.id === GEMINI_NEON_MODEL && !neonAvailable}>{model.label}{model.id===DEFAULT_MODEL?' (default)':''}</option>)}</select>
-            <p className="field-hint">{selectedModel === GEMINI_NEON_MODEL ? (geminiAccess?.neon ? 'Uses your connected Gemini key.' : 'Uses the studio paid Gemini key.') : 'Automatic fallback enabled.'}</p>
-          </div>
-          <div className="settings-field">
-            <label className="field-label" htmlFor="swarm-mode-select">Pipeline mode</label>
-            <select
-              id="swarm-mode-select"
-              value={activeSwarmMode}
-              disabled={isProcessing || isRefining || isHumanizing}
-              onChange={e => {
-                const next = normalizeSwarmMode(e.target.value);
-                if (!next) return;
-                setPreferredSwarmMode(next);
-                try { localStorage.setItem('aces_music_swarm_mode', next); } catch {}
-              }}
-            >
-              {SWARM_MODE_OPTIONS.map(mode => (
-                <option key={mode.id} value={mode.id} disabled={mode.requiresNeonKey && !neonAvailable}>
-                  {mode.label}{mode.id === defaultSwarmMode ? ' (default)' : ''}
-                </option>
-              ))}
-            </select>
-            <p className="field-hint">
-              {SWARM_MODE_OPTIONS.find(mode => mode.id === activeSwarmMode)?.hint ?? ''}
-              {!neonAvailable ? ' Connect a Neon key above to unlock B1.' : ''}
-            </p>
-          </div>
+          {modePicker}
           <p className="field-hint">Natural writing is automatic. Each segment uses fresh phrasing based on its musical details.</p>
           <div className="settings-options">
             <label className="toggle-row"><span>Simple language</span><input type="checkbox" checked={isSimplified} onChange={e=>setIsSimplified(e.target.checked)}/></label>
@@ -2079,10 +1987,9 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
           </div>
           <div className="run-estimate-card" aria-label="Estimated analysis cost">
             <div className="run-estimate-row">
-              <strong>{runCostEstimate.modeLabel}</strong>
-              <span className="run-estimate-cost">{runCostEstimate.rangeLabel}</span>
+              <strong>Estimated analysis cost</strong>
+              <span className="run-estimate-cost">{runCostEstimate}</span>
             </div>
-            <small>{runCostEstimate.note}</small>
           </div>
           <div className="settings-actions">
             <Button className="guidance-button" onClick={()=>setGuidanceDialog("form")}><Settings/>{hasGuidance ? 'Edit guidance' : 'Add guidance'}{hasGuidance && <span className="status-dot"/>}</Button>
@@ -2266,7 +2173,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                                       <DescriptionRevision
                                         source={`- **Start Time:** ${section.startTime}\n- **Narrative Description:** ${section.description}`}
                                         fieldId="f0" label={`Segment ${index + 1} at ${section.startTime}`}
-                                        model={selectedModel} disabled={revisionBusy} onBusy={setIsHumanizing}
+                                        model={writingModel} disabled={revisionBusy} onBusy={setIsHumanizing}
                                         onApply={text => {
                                           const field = musicProseFields(text)[0];
                                           if (field) change(field.text);
@@ -2443,7 +2350,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                                     placeholder={cat.descPlaceholder}
                                     className="w-full bg-bg-card border border-border-dim rounded px-4 py-2.5 text-xs text-primary placeholder:text-primary focus:outline-none focus:border-accent/40 focus:bg-bg-card min-h-[110px] resize-y transition-all leading-relaxed"
                                   />
-                                  <DescriptionRevision source={`${cat.label}: ${(globalMetadata as any)[cat.descKey] || ""}`} fieldId="f0" label={cat.label} model={selectedModel} disabled={isHumanizing || isProcessing || isRefining || importing} onBusy={setIsHumanizing} onApply={text=>{const field=musicProseFields(text)[0];if(field)setGlobalMetadata(previous=>({...previous,[cat.descKey]:field.text}));}} />
+                                  <DescriptionRevision source={`${cat.label}: ${(globalMetadata as any)[cat.descKey] || ""}`} fieldId="f0" label={cat.label} model={writingModel} disabled={isHumanizing || isProcessing || isRefining || importing} onBusy={setIsHumanizing} onApply={text=>{const field=musicProseFields(text)[0];if(field)setGlobalMetadata(previous=>({...previous,[cat.descKey]:field.text}));}} />
                                 </div>
                               </div>
                               <details className="field-guidance">
@@ -2793,7 +2700,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                             </div>
                             <p className="field-hint">Describe what should change. The model will review the audio and update its draft.</p>
                           </section>
-                          <MusicHumanizer text={result} model={selectedModel} disabled={isProcessing || isRefining || isHumanizing || importing || isEditing} onBusy={setIsHumanizing} onApply={applyWordingResult} />
+                          <MusicHumanizer text={result} model={writingModel} disabled={isProcessing || isRefining || isHumanizing || importing || isEditing} onBusy={setIsHumanizing} onApply={applyWordingResult} />
                         </div>
                       )}
 

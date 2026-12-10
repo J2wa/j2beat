@@ -26,13 +26,17 @@ assert.match(KNOWLEDGE_BASE,/INSTRUMENT IDENTIFICATION/);
 // Render the actual Studio with stale saved template values to verify that both
 // entry points disappeared and those preferences are no longer even read.
 const accessed:string[]=[];
-const memory = new Map([['active_profile','VOCAL'],['annotation_profile','brief']]);
+const memory = new Map([['active_profile','VOCAL'],['annotation_profile','brief'],['aces_music_model','gemini-4-neon'],['aces_music_swarm_mode','legacy']]);
 Object.defineProperty(globalThis,'localStorage',{value:{getItem(key:string){accessed.push(key);return memory.get(key) ?? null;},setItem(key:string,value:string){memory.set(key,value);}},configurable:true});
 const html = renderToStaticMarkup(createElement(App));
 assert.doesNotMatch(html,/profile-select|Choose your analysis profile|>Profile<|Writing style|>Brief</);
 assert.ok(!accessed.includes('active_profile') && !accessed.includes('annotation_profile'));
 assert.match(html,/Natural writing is automatic/);
-assert.match(html,/model-select/);
+assert.doesNotMatch(html,/model-select|swarm-mode-select|Paid Gemini API key/);
+assert.ok(!accessed.includes('aces_music_model'));
+assert.match(html,/aria-pressed="true"[^>]*>Mode 1 \(A1\)<\/button>/);
+assert.match(html,/>Mode 2 \(A2\)<\/button>/);
+assert.match(html,/disabled=""[^>]*>Mode 3 \(B1\)<\/button>/);
 assert.match(html,/Simple language/);
 assert.match(html,/Detailed segmentation/);
 console.log('Passed independently shuffled segment cues, shared natural-writing policy, removed runtime sentence banks, and rendered Studio without template controls or stale preference reads.');

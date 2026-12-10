@@ -2,17 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { GEMINI_KEY_HEADER } from '../shared/geminiKey.ts';
-import { DEFAULT_MODEL, DEFAULT_SWARM_MODE, GEMINI_NEON_MODEL, NEMOTRON_MODEL } from '../shared/models.ts';
+import { DEFAULT_MODEL, DEFAULT_SWARM_MODE, GEMINI_NEON_MODEL, normalizeStudioMode, SWARM_MODE_OPTIONS } from '../shared/models.ts';
 import { authenticatePassword, session, sessionCookie } from '../server/auth.ts';
 import { geminiApiKeys, paidGeminiApiKey } from '../server/apiKeys.ts';
 import { modelAccess } from '../server/modelAccess.ts';
 import { resetPaidModelPolicyForTests } from '../server/paidModelPolicy.ts';
-import {
-  checkPaidGeminiKey,
-  paidGeminiHeaders,
-  setPaidGeminiKey,
-  updateSwarmMode,
-} from '../src/services/paidGemini.ts';
+import { updateSwarmMode } from '../src/services/paidGemini.ts';
 
 const key = 'test-personal-key-12345';
 const serverPaidKey = 'test-studio-paid-key-99999';
@@ -79,37 +74,31 @@ await status({ method: 'POST', headers: { host: 'localhost', [GEMINI_KEY_HEADER]
 assert.equal(unauthReply.code, 401);
 assert.equal(checks, 0);
 
-globalThis.fetch = async (input, options) => {
-  assert.equal(input, '/api/status');
+async function checkCachedClientKey(apiKey: string) {
   const result = reply();
-  const headers: Record<string, any> = {
-    host: 'localhost',
-    cookie: userCookieHeader,
-    ...(options?.headers as Record<string, string> | undefined),
-  };
-  const body = options?.body ? JSON.parse(String(options.body)) : undefined;
-  await status({ method: options?.method || 'GET', headers, body }, result);
+  await status({
+    method: 'POST',
+    headers: { host: 'localhost', cookie: userCookieHeader, [GEMINI_KEY_HEADER]: apiKey },
+  }, result);
   assert.ok(!JSON.stringify(result.data).includes(key));
-  assert.ok(!JSON.stringify(result.data).includes(serverPaidKey));
-  return Response.json(result.data, { status: result.code });
-};
+  return result;
+}
 
-const signal = new AbortController().signal;
-assert.deepEqual(await checkPaidGeminiKey(key, signal), { neon: true });
+assert.deepEqual((await checkCachedClientKey(key)).data, { neon: true });
 errorStatus = 404;
-assert.deepEqual(await checkPaidGeminiKey(key, signal), { neon: false });
+assert.deepEqual((await checkCachedClientKey(key)).data, { neon: false });
 errorStatus = 403;
 listStatus = 403;
-await assert.rejects(checkPaidGeminiKey(key, signal), /Google rejected/);
-await assert.rejects(checkPaidGeminiKey('bad', signal), /valid Gemini API key/);
+assert.match((await checkCachedClientKey(key)).data.error, /Google rejected/);
+assert.match((await checkCachedClientKey('bad')).data.error, /valid Gemini API key/);
 errorStatus = 0;
 listStatus = 0;
 
-setPaidGeminiKey(key);
-assert.deepEqual(paidGeminiHeaders(GEMINI_NEON_MODEL), { [GEMINI_KEY_HEADER]: key });
-assert.deepEqual(paidGeminiHeaders(DEFAULT_MODEL, true), { [GEMINI_KEY_HEADER]: key });
-assert.deepEqual(paidGeminiHeaders(NEMOTRON_MODEL), {});
-assert.deepEqual(paidGeminiHeaders(DEFAULT_MODEL), {});
+// The Studio offers three modes and ignores a saved Legacy preference.
+assert.deepEqual(SWARM_MODE_OPTIONS.map(mode => mode.id), ['a1', 'a2', 'b1']);
+assert.equal(normalizeStudioMode('legacy'), undefined);
+assert.equal(normalizeStudioMode('balanced'), 'a1');
+assert.equal(normalizeStudioMode('budget'), 'a2');
 
 const withKey = { headers: { host: 'localhost', cookie: userCookieHeader, [GEMINI_KEY_HEADER]: key } };
 assert.deepEqual(await modelAccess(withKey, reply(), DEFAULT_MODEL), {});
@@ -117,8 +106,6 @@ assert.deepEqual(await modelAccess(withKey, reply(), GEMINI_NEON_MODEL), { gemin
 const missingKey = reply();
 assert.equal(await modelAccess({ headers: { host: 'localhost', cookie: userCookieHeader } }, missingKey, GEMINI_NEON_MODEL), undefined);
 assert.equal(missingKey.code, 403);
-setPaidGeminiKey();
-assert.deepEqual(paidGeminiHeaders(GEMINI_NEON_MODEL), {});
 
 // 2. Admin role auth, studio GEMINI_PAID_API_KEY isolation, and A1/A2/B1/Legacy policy
 process.env.ADMIN_PASSWORD = 'super-secret-admin-pass';

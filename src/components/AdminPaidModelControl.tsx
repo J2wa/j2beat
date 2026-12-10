@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { DEFAULT_SWARM_MODE, normalizeSwarmMode, SWARM_MODE_OPTIONS, type SwarmMode } from '../../shared/models';
+import { DEFAULT_SWARM_MODE, normalizeStudioMode, SWARM_MODE_OPTIONS, type StudioMode } from '../../shared/models';
 import { updateSwarmMode, type PaidModelPolicyStatus } from '../services/paidGemini';
 
 export function AdminPaidModelControl({
@@ -17,10 +17,10 @@ export function AdminPaidModelControl({
 
   if (!status) return null;
 
-  const activeMode: SwarmMode = normalizeSwarmMode(status.swarmMode) ?? DEFAULT_SWARM_MODE;
+  const activeMode = normalizeStudioMode(status.swarmMode) ?? DEFAULT_SWARM_MODE;
 
-  async function switchMode(mode: SwarmMode) {
-    if (saving || disabled || mode === activeMode) return;
+  async function switchMode(mode: StudioMode) {
+    if (saving || disabled || mode === status?.swarmMode) return;
     setSaving(true);
     setError('');
     try {
@@ -34,10 +34,8 @@ export function AdminPaidModelControl({
   }
 
   const description = status.serverNeonAvailable
-    ? 'Studio paid key active for B1 (Neon Listener) and Gemini 4 Neon. Parallel Hydrogen modes (A1 / A2) require zero Neon spend.'
-    : status.serverKeyConfigured
-      ? 'Studio Gemini key configured for standard modes (A1 / A2). Users can connect a personal Neon key for B1 or Gemini 4 Neon.'
-      : 'Configure GEMINI_PAID_API_KEY in Vercel to share a studio key, or let users connect their own key for B1 / Gemini 4 Neon.';
+    ? 'Mode 3 (B1) is available through the studio connection.'
+    : 'Set GEMINI_PAID_API_KEY in Vercel to enable Mode 3 (B1).';
 
   const updatedLabel =
     status.updatedAt && Number.isFinite(Date.parse(status.updatedAt))
@@ -51,10 +49,10 @@ export function AdminPaidModelControl({
           <ShieldCheck size={15} aria-hidden="true" />
           <span>Admin control</span>
           <span className={`admin-paid-pill ${status.serverNeonAvailable ? 'is-on' : 'is-off'}`}>
-            {status.serverNeonAvailable ? 'Studio Neon ready' : 'Standard keys'}
+            {status.serverNeonAvailable ? 'Mode 3 ready' : 'Mode 3 unavailable'}
           </span>
         </div>
-        <h2>Default pipeline &amp; Neon key status</h2>
+        <h2>Default analysis mode</h2>
         <p>{description}</p>
         <div className="admin-swarm-modes" role="group" aria-label="Swarm orchestration mode">
           <span className="admin-swarm-label">Default mode:</span>
@@ -62,7 +60,7 @@ export function AdminPaidModelControl({
             <button
               key={mode.id}
               type="button"
-              disabled={saving || disabled}
+              disabled={saving || disabled || (mode.requiresNeonKey && !status.serverNeonAvailable)}
               aria-pressed={activeMode === mode.id}
               title={mode.hint}
               className={`admin-swarm-chip ${activeMode === mode.id ? 'is-active' : ''}`}

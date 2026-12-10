@@ -33,7 +33,7 @@ export default async function handler(req: any, res: any) {
    const paidKey = isGeminiKey(headerKey) ? headerKey : paidGeminiApiKey();
    if (resolvedSwarmMode === 'b1' && !paidKey) {
     return res.status(403).json({
-     error: 'B1 · Neon Listener Only requires a configured studio paid Gemini key or a connected personal Neon key.',
+     error: 'Mode 3 (B1) requires studio setup. Ask the project owner to enable it.',
     });
    }
    if (!geminiApiKeys().length && !paidKey && !process.env.OPENROUTER_API_KEY) {

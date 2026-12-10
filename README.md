@@ -13,17 +13,17 @@ Larger audio files can use private multipart upload. Saved annotation metadata i
 See the [annotation SOP](Music_Annotation_SOP.md), [annotation template](Human_Music_Annotation_Template.md), and [implementation notes](docs/CONCEPTS_AND_PROMPTS.md).
 
 ## Providers and fallback
-Set server-only GEMINI_API_KEY and/or OPENROUTER_API_KEY plus OPENROUTER_MODEL (must support audio input). The default is Gemini 3.5 Flash. The Model selector in Analysis settings remembers your selection in this browser and applies to both analysis and refinement. The selected model is tried first, followed by the remaining Gemini models (3.5 Flash, 3.5 Flash-Lite, 3.1 Flash-Lite, 2.5 Flash, without duplicates), then the configured OpenRouter audio model. For standard models, an audio attempt gets at most 50 seconds; errors, timeouts, empty responses, and incomplete Gemini responses trigger the next attempt. Legacy GEMINI_MODEL and AI_PRIMARY_PROVIDER values no longer override this order. All attempts failing preserves the draft and does not deduct local credits. Fallback sends the audio to the secondary provider and may incur charges from either provider. Key presence is not proof of valid credentials. Never paste keys in chat or store them in browser storage.
+The Studio remembers the user's analysis mode in the current browser.
 
-Studio’s **Paid Gemini API key** accepts a key from a billing-enabled Google AI Studio project. The key stays in tab memory until disconnect, refresh, or sign-out. A Google model lookup enables **Gemini 4 Neon (Paid)** in automatic and manual mode when the key can see it. The connected key is used only for Neon, including its listening, research, and writing requests. Other Gemini models use the server key pool. Explicit OpenRouter requests use the server’s OpenRouter credentials. Google enforces billing and quota when the app runs analysis. Neon uses low thinking and a generation attempt can take up to 110 seconds inside the existing four-minute pipeline budget. Research and the final audio review have shorter windows so a slow optional pass cannot crowd out the draft.
+| Mode | Automatic listening | Writer |
+| --- | --- | --- |
+| Mode 1 (A1) | Parallel Hydrogen and Flash-Lite listeners | Gemini 4 Hydrogen |
+| Mode 2 (A2) | Parallel Hydrogen and Flash-Lite listeners | Gemini 3.5 Flash-Lite |
+| Mode 3 (B1) | Gemini 4 Neon | Gemini 4 Hydrogen |
 
-### Admin ON/OFF control for Paid Model API
-Set `ADMIN_PASSWORD` (server-only, never `VITE_`) in Vercel → j2beat → Settings → Environment Variables to enable administrator sign-in through the standard login screen. Signing in with `ADMIN_PASSWORD` grants an Admin session with an **Admin** badge and a **Paid model API for regular users** ON/OFF toggle in Studio (persisted globally to the private Vercel Blob store at `config/paid-model-access.json`).
+Set server-only `GEMINI_API_KEY` and/or `OPENROUTER_API_KEY` with an audio-capable `OPENROUTER_MODEL`. Set server-only `GEMINI_PAID_API_KEY` with Gemini 4 Neon access to enable Mode 3. Provider fallback can send audio to the secondary provider and incur additional charges. All attempts failing preserves the draft and leaves local credits available.
 
-- **Optional studio paid key**: Set `GEMINI_PAID_API_KEY` (server-only) in Vercel to share a studio-hosted paid Gemini key exclusively for **Gemini 4 Neon (Paid)** without mixing it into standard models.
-- **When OFF** (the default whenever `ADMIN_PASSWORD` is configured): regular users cannot use Gemini 4 Neon (Paid) or connect personal paid keys; all `/api/status`, `/api/annotate`, `/api/humanize`, and `/api/manual` paid-model requests from non-admins are rejected with HTTP 403. Administrators retain full access.
-- **When ON**: regular users can run Gemini 4 Neon (Paid) immediately using `GEMINI_PAID_API_KEY` (if configured) or by connecting their own paid Gemini API key in Studio.
-- Set `PAID_MODEL_REGULAR_USERS_DEFAULT=true` if you want regular-user paid model access enabled before the first admin toggle.
+Admins can change the Studio's default analysis mode. The default applies to users who have yet to choose their own mode in the current browser. The setting is stored in private Vercel Blob storage at `config/paid-model-access.json`.
 
 All generated and refined outputs receive an evidence-first natural-writing directive, overriding formulaic style instructions while preserving parser field labels. Accuracy cannot be guaranteed by a prompt; human listening review remains necessary.
 

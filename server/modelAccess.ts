@@ -28,7 +28,7 @@ export async function modelAccess(
     if (serverPaidKey) return { geminiKey: serverPaidKey };
 
     res.status(403).json({
-      error: 'Connect a paid Gemini API key with Gemini 4 Neon access in Studio.',
+      error: 'Mode 3 (B1) requires studio setup. Ask the project owner to enable it.',
     });
     return;
   }

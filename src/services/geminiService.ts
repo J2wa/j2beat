@@ -1,4 +1,3 @@
-import { paidGeminiHeaders } from './paidGemini';
 import { DEFAULT_MODEL, type ModelId, type SwarmMode } from '../../shared/models';
 import type { AcousticFingerprint, SwarmRunMeta } from '../../shared/swarmTypes';
 import { splitResearch } from '../../shared/research';
@@ -19,8 +18,7 @@ export interface SwarmAnnotateResponse {
   swarmMeta?: SwarmRunMeta;
 }
 // Provider calls and prompt assembly run in the server function.
-async function requestPayload(audioFile: File, options: Record<string, unknown>, includeSwarmKey = false): Promise<SwarmAnnotateResponse> {
-  const keyHeaders = paidGeminiHeaders(options.model, includeSwarmKey);
+async function requestPayload(audioFile: File, options: Record<string, unknown>): Promise<SwarmAnnotateResponse> {
   progress('Preparing audio upload');
   let audio: {data?:string;path?:string;type:string};
   const type=audioFile.type || (audioFile.name.endsWith('.wav')?'audio/wav':'audio/mpeg');
@@ -55,10 +53,10 @@ async function requestPayload(audioFile: File, options: Record<string, unknown>,
   progress('Sending audio to server');
   const response = await fetch('/api/annotate', {
     signal: AbortSignal.timeout(270000),
-    method: 'POST', headers: { 'Content-Type': 'application/json', Accept:'application/x-ndjson', ...keyHeaders },
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept:'application/x-ndjson' },
     body: JSON.stringify({ audio, songHint: audioFile.name.slice(0, 500), ...options }),
   }).catch((error) => {
-    if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('AI processing timed out after 4½ minutes. Your input is preserved. Try a shorter clip or another model.');
+    if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('AI processing timed out after 4½ minutes. Your input is preserved. Try a shorter clip or switch analysis modes.');
     throw new Error('Connection to the analysis server was lost. Check your internet connection and retry.');
   });
   if(response.ok && response.headers.get('content-type')?.includes('application/x-ndjson') && response.body) {
@@ -77,13 +75,13 @@ async function requestPayload(audioFile: File, options: Record<string, unknown>,
         if(done) break;
       }
     } catch(error) {
-      if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('AI processing timed out after 4½ minutes. Try a shorter clip or another model.');
+      if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('AI processing timed out after 4½ minutes. Try a shorter clip or switch analysis modes.');
       throw error;
     } finally { reader.releaseLock(); }
     if(!result?.text) throw new Error('The connection ended before the annotation finished. Your input is preserved. Please retry.');
     progress('Finished'); return result;
   }
-  const body = await response.json().catch(() => ({error: response.status === 504 ? 'The analysis server timed out. Try a shorter clip or another model.' : `Analysis server returned an unexpected response (HTTP ${response.status}). Please retry.`}));
+  const body = await response.json().catch(() => ({error: response.status === 504 ? 'The analysis server timed out. Try a shorter clip or switch analysis modes.' : `Analysis server returned an unexpected response (HTTP ${response.status}). Please retry.`}));
   if (!response.ok) throw new Error(errorMessage(body.error, `Analysis failed (HTTP ${response.status}). Your input is preserved. Please retry.`));
   if (!body.text) throw new Error('The server returned an empty annotation. Please retry.');
   return { text: body.text, runId: body.runId ?? null, swarmMeta: body.swarmMeta };
@@ -110,7 +108,7 @@ export function annotateAudioSwarm(
     model: options.model ?? DEFAULT_MODEL,
     swarmMode: options.swarmMode,
     acousticFingerprint: options.acousticFingerprint ?? undefined,
-  }, options.swarmMode === 'b1');
+  });
 }
 export function annotateAudio(audioFile: File, isSimplified = false, isHighAccuracy = false, creativeGuidance = '', audioDuration = 0, model: ModelId = DEFAULT_MODEL) {
   return request(audioFile, {action:'annotate', isSimplified, isHighAccuracy, creativeGuidance, audioDuration, model});
