@@ -8,7 +8,6 @@ import type {
   OptimizationReport,
   SwarmPlaybook,
 } from '../../shared/swarmTypes';
-import { paidGeminiHeaders } from './paidGemini';
 
 export interface FinalizeRunResult {
   supabaseConfigured: boolean;
@@ -26,11 +25,10 @@ export async function finalizeRun(params: {
   finalText: string;
   isGold?: boolean;
   isEvalHoldout?: boolean;
-  model?: ModelId;
 }): Promise<FinalizeRunResult> {
   const response = await fetch('/api/runs', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...paidGeminiHeaders(params.model, true) },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       action: 'finalize',
       runId: params.runId,
@@ -119,7 +117,7 @@ export async function refineSegmentAudio(params: {
 }> {
   const response = await fetch('/api/refine-segment', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...paidGeminiHeaders(params.model, true) },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
     signal: AbortSignal.timeout(115000),
   });

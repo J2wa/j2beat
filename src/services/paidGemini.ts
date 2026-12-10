@@ -1,5 +1,4 @@
-import { GEMINI_KEY_HEADER, isGeminiKey } from '../../shared/geminiKey';
-import { GEMINI_NEON_MODEL, type SwarmMode } from '../../shared/models';
+import type { SwarmMode } from '../../shared/models';
 
 export type PaidModelPolicyStatus = {
   serverKeyConfigured: boolean;
@@ -8,31 +7,6 @@ export type PaidModelPolicyStatus = {
   updatedAt?: string | null;
   updatedBy?: string | null;
 };
-
-// Keep the user's credential in memory for this signed-in tab.
-let personalKey: string | undefined;
-
-export function setPaidGeminiKey(key?: string) {
-  personalKey = key;
-}
-
-export function paidGeminiHeaders(model: unknown, includeForSwarm = false): Record<string, string> {
-  return personalKey && (model === GEMINI_NEON_MODEL || includeForSwarm) ? { [GEMINI_KEY_HEADER]: personalKey } : {};
-}
-
-export async function checkPaidGeminiKey(key: string, signal: AbortSignal): Promise<{ neon: boolean }> {
-  if (!isGeminiKey(key)) throw new Error('Enter a valid Gemini API key from Google AI Studio.');
-  const response = await fetch('/api/status', {
-    method: 'POST',
-    headers: { [GEMINI_KEY_HEADER]: key },
-    signal,
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || typeof data.neon !== 'boolean') {
-    throw new Error(typeof data.error === 'string' ? data.error : 'Could not check the Gemini key. Try again.');
-  }
-  return { neon: data.neon };
-}
 
 export async function updateSwarmMode(
   swarmMode: SwarmMode,

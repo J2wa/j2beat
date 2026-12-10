@@ -35,6 +35,8 @@ function renderTokens(tokens: WordDiffToken[], side: 'baseline' | 'current') {
 }
 
 export function DiffRevisionViewer({
+  panelId,
+  labelledBy,
   initialAiDraft,
   currentText,
   revisionHistory,
@@ -43,6 +45,8 @@ export function DiffRevisionViewer({
   onRollbackGlobalField,
   onRestoreSnapshot,
 }: {
+  panelId?: string;
+  labelledBy?: string;
   initialAiDraft: string | null;
   currentText: string;
   revisionHistory: RevisionSnapshot[];
@@ -77,7 +81,7 @@ export function DiffRevisionViewer({
   const changedGlobal = comparison.globalFields.filter(g => g.changed);
 
   return (
-    <div className="diff-viewer" role="tabpanel" aria-label="Diff and revision history">
+    <div id={panelId} className="diff-viewer" role="tabpanel" aria-labelledby={labelledBy} aria-label={labelledBy ? undefined : 'Diff and revision history'} tabIndex={0}>
       <div className="diff-toolbar">
         <div className="diff-toolbar-left">
           <label className="diff-baseline-label" htmlFor="diff-baseline-select">

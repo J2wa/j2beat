@@ -1,4 +1,3 @@
-import { paidGeminiHeaders } from '../services/paidGemini';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Check, Flag, Play, Sparkles, X } from 'lucide-react';
 import { parseMusicSuggestions, addConfirmedInstrument, type MusicSuggestion } from '../../shared/musicSuggestions';
@@ -9,7 +8,7 @@ import { mergeSplitMarks, displayTimestamp, timestampSeconds } from '../../share
 import { splitResearch, researchAsMarkdown } from '../../shared/research';
 import { annotateAudio, suggestAudio, suggestGlobalAudio } from '../services/geminiService';
 import { automaticallyHumanize } from '../services/humanizerService';
-import { DEFAULT_MODEL, GEMINI_NEON_MODEL, MODEL_OPTIONS, type ModelId } from '../../shared/models';
+import type { ModelId } from '../../shared/models';
 import { parseAnnotation } from '../utils/annotationForm';
 import {
   COMMON_INSTRUMENTS, MOODS, QUESTIONS, QUESTION_GROUPS, GAP_MARKER,
@@ -31,7 +30,9 @@ const INSTRUCTIONS = [
 
 type Props = {
   active: boolean;
-  neonAvailable: boolean;
+  modePicker: ReactNode;
+  listeningModel: ModelId;
+  writingModel: ModelId;
   marksRequest: {id: number; times: number[]};
   playerMarks: number[];
   file: File | null;
@@ -65,7 +66,7 @@ function reviewText(text: string) {
     : part);
 }
 
-export function ManualMode({active, neonAvailable, marksRequest, playerMarks, file, duration, currentTime, renderPlayer, onSeek, onPlaySection, onComplete, onBusy}: Props) {
+export function ManualMode({active, modePicker, listeningModel, writingModel, marksRequest, playerMarks, file, duration, currentTime, renderPlayer, onSeek, onPlaySection, onComplete, onBusy}: Props) {
   const [sheet, setSheet] = useState(loadSheet);
   const {rows, notes, tags, song} = sheet;
   const starts = useMemo(() => rows.map(row => timestampSeconds(row.start)), [rows]);
@@ -73,8 +74,6 @@ export function ManualMode({active, neonAvailable, marksRequest, playerMarks, fi
   const [furthest, setFurthest] = useState(0);
   const [selected, setSelected] = useState(0);
   const [group, setGroup] = useState<number | null>(0);
-  const [preferredModel, setModel] = useState<ModelId>(DEFAULT_MODEL);
-  const model = preferredModel === GEMINI_NEON_MODEL && !neonAvailable ? DEFAULT_MODEL : preferredModel;
   const [useAudio, setUseAudio] = useState(false);
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState('');
@@ -108,7 +107,7 @@ export function ManualMode({active, neonAvailable, marksRequest, playerMarks, fi
   const unanswered = applicable.filter(question => !notes[question.label]?.trim());
   const review = useMemo(() => draft ? parseAnnotation(draft.text) : undefined, [draft]);
   const stale = !!draft && (draft.sheet !== sheet || draft.track !== file || draft.useAudio !== useAudio);
-  const wholeSongCandidates = globalSuggestions && globalSuggestions.track === file && globalSuggestions.duration === duration && globalSuggestions.model === model
+  const wholeSongCandidates = globalSuggestions && globalSuggestions.track === file && globalSuggestions.duration === duration && globalSuggestions.model === listeningModel
     ? globalSuggestions.values : undefined;
   const trackInstruments = useMemo(() => [...new Set(rows.flatMap(row => itemList(row.instruments)).filter(name => name.toLowerCase() !== 'none'))], [rows]);
   const tempoTags = itemList(tags.tempoRhythmGroove ?? '');
@@ -126,6 +125,9 @@ export function ManualMode({active, neonAvailable, marksRequest, playerMarks, fi
     setGlobalSuggestions(undefined);
     setGlobalSuggestionField(undefined);
     setGlobalSuggestionError('');
+  }, [file, listeningModel]);
+
+  useEffect(() => {
     setTechniquesOpen(false);
     setConfirmed(false);
     setDraft(undefined);
@@ -193,7 +195,7 @@ export function ManualMode({active, neonAvailable, marksRequest, playerMarks, fi
     setError('');
     setNotice('');
     try {
-      const text = await suggestAudio(file, duration, model, expectedStarts);
+      const text = await suggestAudio(file, duration, listeningModel, expectedStarts);
       if (currentFile.current === file) setSuggestions({kind, sections: parseMusicSuggestions(text, duration, expectedStarts)});
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Suggestions could not be loaded.');
@@ -214,8 +216,8 @@ export function ManualMode({active, neonAvailable, marksRequest, playerMarks, fi
     setError('');
     setNotice('');
     try {
-      const values = parseGlobalSuggestions(await suggestGlobalAudio(file, duration, model));
-      if (currentFile.current === file) setGlobalSuggestions({track: file, duration, model, values});
+      const values = parseGlobalSuggestions(await suggestGlobalAudio(file, duration, listeningModel));
+      if (currentFile.current === file) setGlobalSuggestions({track: file, duration, model: listeningModel, values});
     } catch (cause) {
       if (currentFile.current === file) setGlobalSuggestionError(cause instanceof Error ? cause.message : 'Could not suggest an answer. Please try again.');
     } finally {
@@ -248,14 +250,14 @@ export function ManualMode({active, neonAvailable, marksRequest, playerMarks, fi
       let text: string;
       if (useAudio) {
         const guidance = 'Use the supplied section starts and labels. Verify observations by listening. Fill only audible gaps, and mark unresolved details [NEEDS INPUT: reason].\n\n' + input;
-        const annotation = await annotateAudio(file, true, true, guidance, duration, model);
+        const annotation = await annotateAudio(file, true, true, guidance, duration, writingModel);
         setStage('Finishing wording');
-        text = (await automaticallyHumanize(annotation, model)).text;
+        text = (await automaticallyHumanize(annotation, writingModel)).text;
       } else {
         const response = await fetch('/api/manual', {
           method: 'POST',
-          headers: {'Content-Type': 'application/json', ...paidGeminiHeaders(model)},
-          body: JSON.stringify({text: input, model}),
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({text: input, model: writingModel}),
           signal: AbortSignal.timeout(125000),
         });
         const result = await response.json();
@@ -368,6 +370,7 @@ export function ManualMode({active, neonAvailable, marksRequest, playerMarks, fi
       {renderPlayer([...new Set(starts.filter(start => Number.isFinite(start) && start >= 0 && start < trackEnd))], step === 0)}
       {active && (
         <section id="manual-annotation" className="manual-guide guide-content" aria-label="Manual evaluation" aria-busy={busy}>
+          {modePicker}
           {busy && (
             <div className="guide-banner guide-busy-banner" role="status">
               <AcesDistortionLoader variant="compact" />
@@ -649,11 +652,6 @@ export function ManualMode({active, neonAvailable, marksRequest, playerMarks, fi
                   <summary>Write-up settings</summary>
                   <label className="guide-check"><input type="checkbox" checked={useAudio} onChange={event => setUseAudio(event.target.checked)}/> Let AI listen and fill in audible gaps</label>
                   <p>{useAudio ? 'This sends the recording to the selected AI provider for analysis.' : 'The writer receives your notes and marks unresolved fields as Missing.'} English, Tagalog, and Taglish notes are welcome.</p>
-                  <label className="guide-field"><span>AI model</span><select value={model} onChange={event => {
-                    setModel(event.target.value as ModelId);
-                    setGlobalSuggestionField(undefined);
-                    setGlobalSuggestionError('');
-                  }}>{MODEL_OPTIONS.map(option => <option key={option.id} value={option.id} disabled={option.id === GEMINI_NEON_MODEL && !neonAvailable}>{option.label}</option>)}</select></label>
                 </details>
               </div>
             )}
