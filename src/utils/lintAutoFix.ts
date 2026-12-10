@@ -2,6 +2,9 @@ import type { LintIssue } from '../../shared/annotationLint';
 import { parseAnnotation, serializeAnnotation, type GlobalMetadata } from '../../shared/annotationParser';
 import { displayTimestamp, timestampSeconds } from '../../shared/manualSegments';
 import { splitResearch } from '../../shared/research';
+import { bpmToTempoBucket } from '../../shared/goldenAnnotation';
+import { reconcileGeneratedMatrix } from '../../shared/globalMatrix';
+import { OUTRO_LABEL } from '../../shared/annotationSections';
 import type { AcousticFingerprint } from '../../shared/swarmTypes';
 
 const GENDER_PATTERN = /\b(?:female|male|man|woman|boy|girl|masculine|feminine)\b/i;
@@ -69,14 +72,7 @@ export function neutralizeGenderedVocalProse(text: string): string {
   return updated;
 }
 
-export function bpmToTempoBucket(bpm: number): string {
-  if (bpm < 60) return 'Very Slow';
-  if (bpm < 85) return 'Slow';
-  if (bpm < 115) return 'Mid-tempo';
-  if (bpm < 135) return 'Upbeat';
-  if (bpm < 165) return 'Fast';
-  return 'Very Fast';
-}
+export { bpmToTempoBucket };
 
 export function pickBestSplitSecond(
   startSec: number,
@@ -151,6 +147,8 @@ export function describeLintFix(
       };
     case 'FIRST_NOT_ZERO':
       return { canAutoFix: true, autoFixLabel: 'Reset to 0:00', canClipRefine, refinePrompt };
+    case 'FINAL_SECTION_NOT_OUTRO':
+      return { canAutoFix: true, autoFixLabel: 'Label Outro', canClipRefine, refinePrompt };
     case 'MISSING_TEMPO_BUCKET':
       if (fingerprint?.estimatedBpm?.bpm != null) {
         return {
@@ -282,18 +280,24 @@ export function applySingleLintFix(
       changed = true;
       summary = 'Reset Segment 1 start time to 0:00';
     }
+  } else if (issue.code === 'FINAL_SECTION_NOT_OUTRO') {
+    const ending = sections.at(-1);
+    if (ending && ending.type.toLowerCase() !== OUTRO_LABEL) {
+      ending.type = OUTRO_LABEL;
+      changed = true;
+      summary = 'Labeled the final segment Outro';
+    }
   } else if (issue.code === 'MISSING_TEMPO_BUCKET') {
     const bpm = fingerprint?.estimatedBpm?.bpm;
     if (bpm != null) {
-      const bucket = bpmToTempoBucket(bpm);
-      const currentTags = (globalMetadata.tempoRhythmGrooveTags ?? '')
-        .split(',')
-        .map(s => s.trim())
-        .filter(Boolean);
-      if (!currentTags.some(t => t.toLowerCase() === bucket.toLowerCase())) {
-        globalMetadata.tempoRhythmGrooveTags = [bucket, ...currentTags].join(', ');
+      const tempo = reconcileGeneratedMatrix({
+        tempoRhythmGroove: globalMetadata.tempoRhythmGroove,
+        tempoRhythmGrooveTags: globalMetadata.tempoRhythmGrooveTags,
+      }, bpm);
+      if (tempo.tempoRhythmGroove !== globalMetadata.tempoRhythmGroove) {
+        Object.assign(globalMetadata, tempo);
         changed = true;
-        summary = `Added "${bucket}" tempo tag from ${bpm} BPM`;
+        summary = `Added tempo to the description using the estimated ${bpm} BPM`;
       }
     }
   }

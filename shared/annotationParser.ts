@@ -1,4 +1,5 @@
 import { attachResearch, splitResearch, type ResearchReport } from './research.js';
+import { OUTRO_LABEL } from './annotationSections.js';
 
 export interface AnnotationSection {
   startTime: string;
@@ -102,12 +103,15 @@ export function isSectionUnsure(instruments: string, description: string) {
   return instruments.includes('?') || /likely|possibly|maybe|unsure|uncertain/i.test(instruments + ' ' + description);
 }
 
+const GLOBAL_BOUNDARY = /^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?(?:Global Musical Matrix|Global Analysis|1\.[ \t]*Genre, Era & Scene Tags)/im;
+const START_TIME_FIELD = /^[ \t]*(?:-[ \t]*)?(?:\*\*)?Start Time(?::(?:\*\*)?|\*\*:)?[ \t]*/im;
+const SECTION_TYPE_FIELD = /^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?(?:\*\*)?Section Type(?::(?:\*\*)?|\*\*:)[ \t]*/im;
+
 export function parseAnnotation(source: string) {
   const { annotation } = splitResearch(source);
-  const boundary = /^\s*(?:#{1,6}[ \t]+)?(?:\*\*)?(?:Global Musical Matrix|Global Analysis|1\.[ \t]*Genre, Era & Scene Tags)/im;
-  const globalStart = annotation.search(boundary);
+  const globalStart = annotation.search(GLOBAL_BOUNDARY);
   const timeline = globalStart < 0 ? annotation : annotation.slice(0, globalStart);
-  const blocks = timeline.split(/^[ \t]*(?:-[ \t]*)?(?:\*\*)?Start Time(?::(?:\*\*)?|\*\*:)?[ \t]*/im).slice(1);
+  const blocks = timeline.split(START_TIME_FIELD).slice(1);
   const sections: AnnotationSection[] = blocks.map(block => {
     const fields = readFields(block, sectionFields);
     const instruments = fields.get('Instruments') ?? '';
@@ -128,6 +132,22 @@ export function parseAnnotation(source: string) {
   return { sections, globalMetadata };
 }
 
+export function ensureFinalOutro(text: string): string {
+  const { annotation, research, audioQaIncomplete } = splitResearch(text);
+  const globalStart = annotation.search(GLOBAL_BOUNDARY);
+  const timeline = globalStart < 0 ? annotation : annotation.slice(0, globalStart);
+  const last = [...timeline.matchAll(new RegExp(START_TIME_FIELD.source, 'gim'))].at(-1);
+  if (!last) return text;
+  const rest = timeline.slice(last.index);
+  const label = SECTION_TYPE_FIELD.exec(rest);
+  const updated = label
+    ? rest.replace(new RegExp(`${SECTION_TYPE_FIELD.source}[^\\r\\n]*`, 'im'), `${label[0].trimEnd()} ${OUTRO_LABEL}`)
+    : rest.replace(/\r?\n|$/, eol => `${eol || '\n'}- **Section Type:** ${OUTRO_LABEL}${eol}`);
+  if (updated === rest) return text;
+  const result = timeline.slice(0, last.index) + updated + (globalStart < 0 ? '' : annotation.slice(globalStart));
+  return research ? attachResearch(result, research, audioQaIncomplete) : result;
+}
+
 export function serializeAnnotation(
   sections: AnnotationSection[],
   metadata: GlobalMetadata,
@@ -135,10 +155,10 @@ export function serializeAnnotation(
   audioQaIncomplete = false,
 ) {
   const timeline = sections
-    .map(section =>
+    .map((section, index) =>
       [
         `- **Start Time:** ${section.startTime || '0:00'}`,
-        `- **Section Type:** ${section.type}`,
+        `- **Section Type:** ${index === sections.length - 1 && section.type.toLowerCase() !== OUTRO_LABEL ? OUTRO_LABEL : section.type}`,
         `- **Narrative Description:** ${section.description}`,
         `- **Instruments:** ${section.instruments}`,
         `- **Vibe Tags:** ${section.vibe}`,

@@ -1,6 +1,8 @@
 import { displayTimestamp, timestampSeconds } from '../../shared/manualSegments';
 import { splitResearch } from '../../shared/research';
 import { hasLyricalTheme, LYRICS_UNAVAILABLE, isLyricsUnavailable } from '../../shared/goldenAnnotation';
+import { reconcileGeneratedMatrix } from '../../shared/globalMatrix';
+import { OUTRO_LABEL } from '../../shared/annotationSections';
 import { isSectionUnsure, parseAnnotation, serializeAnnotation, type GlobalMetadata } from './annotationForm';
 
 export const COMMON_INSTRUMENTS = ['Acoustic guitar', 'Electric guitar', 'Bass', 'Synth bass', 'Piano', 'Electric piano', 'Synthesizer', 'Drum kit', 'Kick', 'Snare', 'Shaker', 'Tambourine', 'Lead vocals', 'Backing vocals'];
@@ -8,9 +10,9 @@ export const MOODS = ['Warm', 'Calm', 'Bright', 'Tense', 'Reflective', 'Energeti
 
 export const QUESTIONS = [
   { key: 'genreEraScene', tagKey: 'genreEraSceneTags', group: 0, label: 'Genre, Era & Scene', prompt: 'What style of music is it?', hint: 'Name the style and what you hear that supports it. Add the original release era and cultural scene when known.' },
-  { key: 'tempoRhythmGroove', tagKey: 'tempoRhythmGrooveTags', group: 0, label: 'Tempo, Rhythm & Groove', prompt: 'How fast is it, and what is the rhythm like?', hint: 'Choose a tempo bucket and describe the pulse, accents, and groove.' },
+  { key: 'tempoRhythmGroove', tagKey: 'tempoRhythmGrooveTags', group: 0, label: 'Tempo, Rhythm & Groove', prompt: 'How fast is it, and what is the rhythm like?', hint: 'State the tempo category and approximate BPM when known. Explain the pulse, accents, and groove.' },
   { key: 'harmonyChordsKey', tagKey: 'harmonyChordsKeyTags', group: 0, label: 'Harmony, Chords & Key', prompt: 'How do the chords feel?', hint: 'Describe how the chords move or feel. Name the key or progression only when verified.' },
-  { key: 'instrumentation', tagKey: 'instrumentationTags', group: 0, label: 'Instrumentation', prompt: 'Which instruments carry the song?', hint: 'Who leads, and who supports?' },
+  { key: 'instrumentation', tagKey: 'instrumentationTags', group: 0, label: 'Instrumentation', prompt: 'Which parts carry the song?', hint: 'Explain what each tagged part does. Distinguish male-sounding and female-sounding vocal parts when clear.' },
   { key: 'playingStyle', tagKey: 'playingStyleTags', group: 0, label: 'Playing Style', prompt: 'How are the main parts played?', hint: 'Soft fingerpicking, with steady shaker hits.' },
   { key: 'vocal', tagKey: 'vocalTags', group: 1, label: 'Vocal Expression', prompt: 'What does the singing sound like?', hint: 'A close, quiet lead with harmony in the chorus.' },
   { key: 'lyrics', tagKey: 'lyricsTags', group: 1, label: 'Lyrical Evocation', prompt: 'What are the lyrics about?', hint: 'Summarize the theme in your own words, whatever language is sung. If you are unsure, enter the song title and artist so Google Search can help complete the write-up.' },
@@ -51,8 +53,8 @@ export function sectionEnd(rows: readonly ManualRow[], index: number, duration: 
 
 export function buildManualInput(sheet: ManualSheet, duration: number) {
   const { rows, notes, tags, song } = sheet;
-  const segments = rows.map(row => [
-    `[${row.start}] ${row.type}`, `Instruments: ${row.instruments}`, `Parts and playing: ${row.parts}`,
+  const segments = rows.map((row, index) => [
+    `[${row.start}] ${index === rows.length - 1 ? OUTRO_LABEL : row.type}`, `Instruments: ${row.instruments}`, `Parts and playing: ${row.parts}`,
     `Vocals: ${row.vocals}`, `Changes: ${row.changes}`, `Vibe: ${row.vibe}`, `Melody: ${row.melody}`,
   ].join('\n'));
   const global = QUESTIONS.map(question => {
@@ -97,7 +99,7 @@ export function prepareManualDraft(text: string, sheet: ManualSheet, useAudio: b
     ...parsed.globalMetadata, songTitle: title,
     songBy: sheet.song.artist || (useAudio ? parsed.globalMetadata.songBy : ''),
     performingArtists: sheet.song.performers || (useAudio ? parsed.globalMetadata.performingArtists : ''),
-    lyricsAndStructure: useAudio ? parsed.globalMetadata.lyricsAndStructure : sheet.rows.map(row => row.type.trim()).filter(Boolean).join(' → '),
+    lyricsAndStructure: useAudio ? parsed.globalMetadata.lyricsAndStructure : sheet.rows.map((row, index) => index === sheet.rows.length - 1 ? OUTRO_LABEL : row.type.trim()).filter(Boolean).join(' → '),
   };
   for (const question of QUESTIONS) {
     const instrumental = sheet.song.instrumental && question.group === 1;
@@ -125,5 +127,5 @@ export function prepareManualDraft(text: string, sheet: ManualSheet, useAudio: b
       }
     }
   }
-  return serializeAnnotation(sections, globalMetadata, research, audioQaIncomplete);
+  return serializeAnnotation(sections, reconcileGeneratedMatrix(globalMetadata), research, audioQaIncomplete);
 }

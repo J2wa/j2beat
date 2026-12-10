@@ -1,6 +1,7 @@
-import { SECTION_TYPES } from './annotationSections.js';
+import { OUTRO_LABEL, SECTION_TYPES } from './annotationSections.js';
 import { TEMPO_BUCKETS } from './goldenAnnotation.js';
 import { parseAnnotation } from './annotationParser.js';
+import { globalTags, GLOBAL_MATRIX_FIELDS, mentionsGlobalTag, tempoBucketInDescription } from './globalMatrix.js';
 import { timestampSeconds } from './manualSegments.js';
 
 export type LintSeverity = 'error' | 'warning';
@@ -169,6 +170,9 @@ export function lintAnnotation(
     if (!SECTION_SET.has(labelLower)) {
       issues.push({ severity: 'error', code: 'UNAPPROVED_SECTION_LABEL', field: fieldName, segmentIndex: idx, message: `Section type "${sec.type}" is outside the 47 approved labels.` });
     }
+    if (idx === parsed.sections.length - 1 && labelLower !== OUTRO_LABEL) {
+      issues.push({ severity: 'warning', code: 'FINAL_SECTION_NOT_OUTRO', field: fieldName, segmentIndex: idx, message: 'Label the final segment Outro and preserve its timestamp.' });
+    }
 
     if (!sec.description.trim()) {
       issues.push({ severity: 'error', code: 'EMPTY_NARRATIVE', field: fieldName, segmentIndex: idx, message: 'Narrative Description is empty.' });
@@ -220,28 +224,20 @@ export function lintAnnotation(
 
   // Check Global Musical Matrix rules
   const gm = parsed.globalMetadata;
-  const tempoCombined = `${gm.tempoRhythmGrooveTags ?? ''} ${gm.tempoRhythmGroove ?? ''}`.toLowerCase();
-  if ((gm.tempoRhythmGrooveTags || gm.tempoRhythmGroove) && !TEMPO_BUCKETS.some(b => tempoCombined.includes(b.toLowerCase()))) {
-    issues.push({ severity: 'warning', code: 'MISSING_TEMPO_BUCKET', field: 'Tempo, Rhythm & Groove', message: `Include a supported tempo bucket (${TEMPO_BUCKETS.join(', ')}).` });
+  const tempo = gm.tempoRhythmGroove ?? '';
+  if ((gm.tempoRhythmGrooveTags || tempo) && !tempoBucketInDescription(tempo) && !/\btempo could not be established\b/i.test(tempo)) {
+    issues.push({ severity: 'warning', code: 'MISSING_TEMPO_BUCKET', field: 'Tempo, Rhythm & Groove', message: `State the supported tempo in the description (${TEMPO_BUCKETS.join(', ')}) and add an approximate BPM when available.` });
   }
   if (GENDER_PATTERN.test(`${gm.vocalTags ?? ''} ${gm.vocal ?? ''}`)) {
     issues.push({ severity: 'warning', code: 'VOCAL_GENDER_GUESS', field: 'Vocal Expression', message: 'Describe vocal register, timbre, and delivery without guessing gender.' });
   }
 
-  for (const [key, label] of [
-    ['genreEraScene', 'Genre, Era & Scene'],
-    ['tempoRhythmGroove', 'Tempo, Rhythm & Groove'],
-    ['harmonyChordsKey', 'Harmony, Chords & Key'],
-    ['instrumentation', 'Instrumentation'],
-    ['playingStyle', 'Playing Style'],
-    ['wowFactor', 'Wow Factor'],
-    ['emotionVibeSetting', 'Emotion, Vibe & Setting'],
-    ['mix', 'Mix & Production'],
-    ['fidelity', 'Sonic Fidelity'],
-    ['vocal', 'Vocal Expression'],
-    ['lyrics', 'Lyrical Evocation'],
-  ] as const) {
-    const val = (gm[key] || '').trim();
+  for (const { tagKey, descriptionKey, label } of GLOBAL_MATRIX_FIELDS) {
+    const val = (gm[descriptionKey] || '').trim();
+    const missing = globalTags(gm[tagKey]).filter(tag => !mentionsGlobalTag(val, tag));
+    if (missing.length) {
+      issues.push({ severity: 'warning', code: 'GLOBAL_TAG_NOT_EXPLAINED', field: label, message: `Explain these tags in the matching description: ${missing.join(', ')}.` });
+    }
     if (!val) continue;
     const valLower = val.toLowerCase();
     for (const phrase of cliches) {

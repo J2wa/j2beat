@@ -25,12 +25,12 @@ const generated = serializeAnnotation([
 ], {genreEraScene: 'The acoustic setup suggests pop.', genreEraSceneTags: 'Folk', mix: 'Unsupported mix detail', vocal: 'Unsupported singing', songBy: 'Wrong artist'});
 const notesOnly = parseAnnotation(prepareManualDraft(generated, sheet, false));
 assert.equal(notesOnly.sections[0].startTime, '0:00');
-assert.equal(notesOnly.sections[0].type, 'intro');
+assert.equal(notesOnly.sections[0].type, 'outro');
 assert.equal(notesOnly.sections[0].instruments, 'Guitar');
 assert.equal(notesOnly.sections[0].vibe, 'Warm');
 assert.equal(notesOnly.globalMetadata.songTitle, 'Morning — Live');
 assert.equal(notesOnly.globalMetadata.songBy, 'Sangkay');
-assert.equal(notesOnly.globalMetadata.genreEraSceneTags, 'Acoustic pop');
+assert.equal(notesOnly.globalMetadata.genreEraSceneTags, '');
 assert.match(notesOnly.globalMetadata.mix!, /^\[NEEDS INPUT:/);
 assert.equal(notesOnly.globalMetadata.vocal, 'N/A');
 assert.equal(notesOnly.globalMetadata.lyrics, 'N/A');

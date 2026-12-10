@@ -1,0 +1,94 @@
+import { ensureFinalOutro, GLOBAL_FIELDS, parseAnnotation, type GlobalMetadata } from './annotationParser.js';
+import { bpmToTempoBucket, isLyricsUnavailable, TEMPO_BUCKETS } from './goldenAnnotation.js';
+
+export const GLOBAL_MATRIX_FIELDS = GLOBAL_FIELDS.flatMap(([tagKey], index) => {
+  if (!tagKey.endsWith('Tags')) return [];
+  const [descriptionKey, label] = GLOBAL_FIELDS[index + 1];
+  return [{ tagKey, descriptionKey, label }];
+});
+
+export function globalTags(value = ''): string[] {
+  return value.split(',').map(tag => tag.trim()).filter(tag => tag && !/^(?:none|n\/a)$/i.test(tag));
+}
+
+function words(value: string): string {
+  return value.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+}
+
+export function mentionsGlobalTag(description: string, tag: string): boolean {
+  const phrase = words(tag);
+  const prose = words(description.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1'));
+  return !!phrase && ` ${prose} `.includes(` ${phrase} `);
+}
+
+const longerBucketsFirst = [...TEMPO_BUCKETS].sort((a, b) => b.length - a.length);
+
+export function tempoBucketInDescription(description: string) {
+  return longerBucketsFirst.find(bucket => mentionsGlobalTag(description, bucket));
+}
+
+export function reconcileGeneratedMatrix(metadata: GlobalMetadata, measuredBpm?: number | null): GlobalMetadata {
+  const matrix = { ...metadata };
+  const tempoTags = globalTags(matrix.tempoRhythmGrooveTags);
+  const tempo = matrix.tempoRhythmGroove?.trim() ?? '';
+  const statedBpm = Number.parseFloat((tempo + ', ' + tempoTags.join(', ')).match(/\b(\d{2,3}(?:\.\d+)?)\s*bpm\b/i)?.[1] ?? '');
+  const estimate = Number.isFinite(statedBpm) ? statedBpm : measuredBpm;
+  const bpm = typeof estimate === 'number' && Number.isFinite(estimate) && estimate >= 20 && estimate <= 350 ? Math.round(estimate) : null;
+  const bucket = tempoBucketInDescription(tempo) ?? TEMPO_BUCKETS.find(value =>
+    tempoTags.some(tag => words(tag) === words(value)),
+  ) ?? (bpm !== null ? bpmToTempoBucket(bpm) : undefined);
+
+  if (bucket && (!tempoBucketInDescription(tempo) || (bpm !== null && !/\bbpm\b/i.test(tempo)))) {
+    const pace = bucket === 'Upbeat' ? 'an upbeat pace' : `a ${bucket.toLowerCase()} pace`;
+    matrix.tempoRhythmGroove = `The track moves at ${pace}${bpm === null || /\bbpm\b/i.test(tempo) ? '' : `, approximately ${bpm} BPM`}.${tempo ? ` ${tempo}` : ''}`;
+  } else if (!bucket && !/\btempo\b/i.test(tempo)) {
+    matrix.tempoRhythmGroove = `The overall tempo could not be established.${tempo ? ` ${tempo}` : ''}`;
+  }
+  if (bucket) {
+    matrix.tempoRhythmGrooveTags = [bucket, ...tempoTags.filter(tag =>
+      !TEMPO_BUCKETS.some(value => words(tag) === words(value)),
+    )].join(', ');
+  }
+
+  for (const { tagKey, descriptionKey } of GLOBAL_MATRIX_FIELDS) {
+    if (matrix[tagKey] === undefined) continue;
+    const description = matrix[descriptionKey] ?? '';
+    matrix[tagKey] = /^N\/A\.?$/i.test(description.trim()) || isLyricsUnavailable(description)
+      ? ''
+      : globalTags(matrix[tagKey]).filter(tag => mentionsGlobalTag(description, tag)).join(', ');
+  }
+  return matrix;
+}
+
+export function updateGlobalAnnotationFields(text: string, fields: GlobalMetadata): string {
+  const heading = /^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?(?:Global Musical Matrix|Global Analysis)(?:\*\*)?[ \t]*\r?$/im.exec(text);
+  if (!heading) return text;
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const global = text.slice(heading.index).split(eol);
+  GLOBAL_FIELDS.forEach(([key, label], number) => {
+    const value = fields[key];
+    if (value === undefined) return;
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const prefix = new RegExp(`^([ \\t]*(?:(?:[-*]|\\d+[.)])[ \\t]+)?(?:\\*\\*)?${escaped}(?:\\*\\*)?:(?:\\*\\*)?)[ \\t]*`, 'i');
+    const index = global.findIndex(line => prefix.test(line));
+    const replacement = ((index < 0 ? undefined : prefix.exec(global[index])?.[1]) ?? `${number + 1}. ${label}:`) + (value ? ` ${value}` : '');
+    if (index < 0) {
+      const next = global.findIndex(line => /^[ \t]*(?:\*\*)?(?:Song title|Song by|Performing Artists|Lyrics & Song Structure)\b/i.test(line));
+      global.splice(next < 0 ? global.length : next, 0, replacement);
+      return;
+    }
+    let end = index + 1;
+    while (end < global.length && global[end].trim() &&
+      !/^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?(?:\*\*)?[\w][\w ,&/-]*?(?::|\*\*:)|^[ \t]*(?:#{1,6}[ \t]+|---|<!--)/i.test(global[end])) end++;
+    global.splice(index, end - index, replacement);
+  });
+  return text.slice(0, heading.index) + global.join(eol);
+}
+
+export function finishGeneratedAnnotation(text: string, measuredBpm?: number | null): string {
+  const withOutro = ensureFinalOutro(text);
+  const { globalMetadata } = parseAnnotation(withOutro);
+  const matrix = reconcileGeneratedMatrix(globalMetadata, measuredBpm);
+  const updates = Object.fromEntries(Object.entries(matrix).filter(([key, value]) => value !== globalMetadata[key as keyof GlobalMetadata]));
+  return updateGlobalAnnotationFields(withOutro, updates);
+}

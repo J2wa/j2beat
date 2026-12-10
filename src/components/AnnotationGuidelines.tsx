@@ -4,7 +4,7 @@ import { Button, SectionContainer } from './BrandSystem';
 
 const sectionChecks = [
   ['Start time', 'Start at 0:00, even if the first sound enters later. Note the delayed entrance in the description and mark each subsequent section at the point where it begins.'],
-  ['Section type', 'Choose the label that fits the passage’s musical function. The first row may be a Chorus, Bridge, or any other supported label. Give a returning section its own row and reuse its label when the musical function is the same.'],
+  ['Section type', 'Choose the label that fits the passage’s musical function. Always label the final row Outro and keep the observed boundary. Give a returning section its own row and reuse its label when the musical function is the same.'],
   ['Narrative description', 'Write a complete, standalone description of each passage. Say what each part does, how it is played, how it interacts with other parts, and what changes within the row. For repeated passages, restate the audible arrangement and describe any differences inside that row. In the last row, describe how the track ends, such as a fade, a sudden stop, or a sustained note.'],
   ['Instrument tags', 'Tag the core parts audible in the current row, including lead or backing vocals when present. Aim for four to six parts when the arrangement supports that many. Every tagged part needs a description, and every part named in the description needs a matching tag.'],
   ['Vibe tags', 'Use short, consistent mood or energy words that fit this passage. Keep genre names in the genre field.'],
@@ -13,9 +13,9 @@ const sectionChecks = [
 
 const globalChecks = [
   ['Genre, Era & Scene', 'Name the genre or subgenre and point to the musical evidence for it. Add the original release era and relevant cultural scene when you can support them. Scene describes the music community, such as disco or hip-hop. Save the possible listening environment for Setting.'],
-  ['Tempo, Rhythm & Groove', `Choose a supported tempo label from ${TEMPO_BUCKETS.join(', ')}. Describe the rhythmic feel and explain how the beat, accents, and interaction between parts create the groove.`],
+  ['Tempo, Rhythm & Groove', `State the supported tempo category in the description as well as the tags. Choose from ${TEMPO_BUCKETS.join(', ')} and include approximate BPM when supported. Explain how the beat, accents, and interaction between parts create the groove.`],
   ['Harmony, Chords & Key', 'Describe the harmonic color and how the chords move. Name an exact key or progression only when it is established. Otherwise describe a supported major or minor feel, or leave the tonal center uncertain.'],
-  ['Instrumentation', 'Tag the main instruments and explain each part’s role in the arrangement, such as carrying the melody, anchoring the beat, or supplying harmony.'],
+  ['Instrumentation', 'Explain each tagged part’s role in the arrangement. Identify male-sounding and female-sounding vocal parts separately when clear, and explain what each part contributes. Use vocal roles when the distinction is unclear.'],
   ['Playing Style', 'Describe how the parts are played, such as legato strings, palm-muted guitar, or slapped bass. Keep the focus on performance techniques you can hear.'],
   ['Wow Factor', 'Describe a specific moment or trait that stands out and explain why. If nothing stands out, say so in a complete sentence.'],
   ['Emotion, Vibe & Setting', 'Cover the emotional response, the overall atmosphere and what creates it, and a plausible listening setting such as a café, a club, or a drive.'],

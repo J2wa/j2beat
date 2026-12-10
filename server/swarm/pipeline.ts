@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type ModelId, type SwarmMode } from '../../shared/models.js';
 import { musicProseFields } from '../../shared/musicHumanizer.js';
+import { finishGeneratedAnnotation } from '../../shared/globalMatrix.js';
+import { lintAnnotation } from '../../shared/annotationLint.js';
 import { humanizeMusicWithMeta } from '../musicHumanizer.js';
 import type { ResearchReport } from '../../shared/research.js';
 import type { AcousticFingerprint, ModelCallCost, SwarmRunMeta } from '../../shared/swarmTypes.js';
@@ -260,6 +262,9 @@ export async function runSwarmAnnotation(
       }
     }
 
+    const estimate = params.fingerprint?.estimatedBpm;
+    finalText = finishGeneratedAnnotation(finalText, estimate?.confidence === 'high' ? estimate.bpm : undefined);
+    const finalLintReport = lintAnnotation(finalText, duration, retrieved.playbook.clicheBlocklist);
     const totals = sumTokenUsage(allCalls);
 
     // 7. Persist initial AI-only snapshot in Supabase for diff-based self-improvement.
@@ -276,7 +281,7 @@ export async function runSwarmAnnotation(
         global: bundle.global,
       },
       initialAiOutput: finalText,
-      initialLintReport: critic.lintReport,
+      initialLintReport: finalLintReport,
       segmentConfidence: critic.segmentConfidence,
       playbookVersion: retrieved.playbook.version,
       modelsUsed,
@@ -290,7 +295,7 @@ export async function runSwarmAnnotation(
       orchestratorModel: orch.modelUsed,
       playbookVersion: retrieved.playbook.version,
       goldExemplarIds: retrieved.goldExemplars.map(g => g.id),
-      lintReport: critic.lintReport,
+      lintReport: finalLintReport,
       segmentConfidence: critic.segmentConfidence,
       patchesApplied: critic.patchesApplied,
       calls: allCalls,

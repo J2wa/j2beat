@@ -5,6 +5,7 @@ import { SegmentInstrumentPicker } from './components/SegmentInstrumentPicker';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import type { PaidModelPolicyStatus } from './services/paidGemini';
 import { parseAnnotation, serializeAnnotation, isSectionUnsure, type AnnotationSection, type GlobalMetadata } from "./utils/annotationForm";
+import { ensureFinalOutro } from '../shared/annotationParser';
 import { ManualMode } from './components/ManualMode';
 import { AnnotationGuidelines } from './components/AnnotationGuidelines';
 import { importedAudioExpiresAt } from "../shared/importExpiry";
@@ -565,7 +566,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     if (isEditing) {
       const before = result || "";
       const text = editTab === "raw"
-        ? before
+        ? ensureFinalOutro(before)
         : serializeAnnotation(sections, globalMetadata, research, audioQaIncomplete);
       if (text.trim() !== before.trim()) {
         commitAnnotationChange(text, editTab === "raw" ? "Raw markdown edit" : "Form edit");
@@ -2223,7 +2224,8 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                                   return { ...next, isUnsure: isSectionUnsure(next.instruments, next.description) };
                                 }));
                                 const props = {
-                                  value: section[key], disabled: revisionBusy,
+                                  value: key === "type" && index === sections.length - 1 ? "outro" : section[key],
+                                  disabled: revisionBusy || (key === "type" && index === sections.length - 1),
                                   className: "w-full bg-bg-card border border-border-dim rounded px-4 py-2.5 text-sm",
                                   onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(event.target.value),
                                 };
@@ -2250,6 +2252,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                             </section>
                           ))}
                           <h2>Global Musical Matrix</h2>
+                          <p className="field-hint">Use detailed descriptions that explain every matching tag and the evidence behind it.</p>
                           {[
                             {
                               id: "genreEraScene",
@@ -2271,7 +2274,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                               descLabel: "Tempo, Rhythm & Groove *",
                               tagPlaceholder: "Examples: mid-tempo, steady, swing, bouncy, offbeat accents (comma-separated)",
                               descPlaceholder: "Describe the tempo, rhythmic feel, and groove elements in detail...",
-                              help: "How fast does it feel? Is the beat steady, bouncy, swung, or uneven? Explain how the bass and drums work together."
+                              help: "State the tempo category in the description and add approximate BPM when supported. Explain the beat, accents, and how the bass and drums work together."
                             },
                             {
                               id: "harmonyChordsKey",
@@ -2293,7 +2296,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                               descLabel: "Instrumentation *",
                               tagPlaceholder: "Examples: guitar, bass, drums, piano, horns (comma-separated)",
                               descPlaceholder: "Describe the role, contributions, and interplay of the instruments...",
-                              help: "Name the instruments you can hear, then explain what each one does."
+                              help: "Explain every tagged part’s role. Distinguish male-sounding and female-sounding lead or backing vocals when clear, and describe their roles when the sound is ambiguous."
                             },
                             {
                               id: "playingStyle",
