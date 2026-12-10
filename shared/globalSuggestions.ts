@@ -36,7 +36,7 @@ export function parseGlobalSuggestions(text: string): GlobalSuggestions {
       continue;
     }
     const tags = new Map<string, string>();
-    for (const item of candidate.tags.slice(0, 8)) {
+    for (const item of candidate.tags.slice(0, 24)) {
       if (typeof item !== 'string') continue;
       const tag = item.trim();
       if (tag && tag.length <= 60 && !/[,\r\n]/.test(tag) && !tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
@@ -44,6 +44,9 @@ export function parseGlobalSuggestions(text: string): GlobalSuggestions {
     if (field === 'tempoRhythmGroove') {
       const tempo = reconcileGeneratedMatrix({tempoRhythmGroove: notes, tempoRhythmGrooveTags: [...tags.values()].join(', ')});
       suggestions[field] = {notes: tempo.tempoRhythmGroove ?? '', tags: globalTags(tempo.tempoRhythmGrooveTags)};
+    } else if (field === 'instrumentation') {
+      const instrumentation = reconcileGeneratedMatrix({instrumentation: notes, instrumentationTags: [...tags.values()].join(', ')});
+      suggestions[field] = {notes, tags: globalTags(instrumentation.instrumentationTags)};
     } else {
       suggestions[field] = {notes, tags: [...tags.values()]};
     }

@@ -1,4 +1,5 @@
 import { GLOBAL_FIELDS, serializeAnnotation, type AnnotationSection, type GlobalMetadata } from '../../shared/annotationParser.js';
+import { GLOBAL_MATRIX_FIELDS, globalTags, mentionsGlobalTag } from '../../shared/globalMatrix.js';
 import { SECTION_NAMING_RULES } from '../../shared/annotationSections.js';
 import { GOLDEN_GLOBAL_RULES, GOLDEN_NARRATIVE_RULES, LYRICS_UNAVAILABLE } from '../../shared/goldenAnnotation.js';
 import { resolveLyricalEvocation } from '../lyricalEvocation.js';
@@ -26,7 +27,7 @@ You receive:
 
 YOUR JOB:
 - Reconcile all specialist notes and DSP measurements into ONE cohesive, accurate, natural-sounding music annotation returned strictly as JSON.
-- No raw audio is attached to your call: never invent instruments, keys, chords, lyrics, or vocal gender absent from the specialist evidence or grounded research.
+- No raw audio is attached to your call: never invent instruments, keys, chords, lyrics, or other musical details absent from the specialist evidence or grounded research. For Global Instrumentation, preserve clearly supported male-sounding and female-sounding vocal roles from the listening evidence. Never infer a singer's identity or actual gender.
 - Preserve uncertainty honestly. If specialists conflict or express doubt, record lower segmentConfidence ("medium" or "low") and explain why.
 - Follow every Golden Annotation & Natural Writing rule below:
 
@@ -56,12 +57,12 @@ OUTPUT FORMAT (return valid JSON ONLY):
   ],
   "global": {
     "genreEraSceneTags": "comma-separated tags",
-    "genreEraScene": "developed paragraph with concrete arrangement evidence (add inline citations from search if used)",
+    "genreEraScene": "concise summary with concrete arrangement evidence (add inline citations from search if used)",
     "tempoRhythmGrooveTags": "include Tempo bucket (Very Slow/Slow/Mid-tempo/Upbeat/Fast/Very Fast), other groove tags",
     "tempoRhythmGroove": "explicit tempo class in words with no numeric BPM, then explain pulse, accents, subdivisions and interplay",
     "harmonyChordsKeyTags": "",
     "harmonyChordsKey": "",
-    "instrumentationTags": "",
+    "instrumentationTags": "comma-separated part names, including each clearly audible male-sounding or female-sounding vocal role",
     "instrumentation": "",
     "playingStyleTags": "",
     "playingStyle": "",
@@ -250,13 +251,31 @@ export async function synthesizeWithOrchestrator(
 
     const rawGlobal = raw.global && typeof raw.global === 'object' ? raw.global : {};
     const globalMetadata: GlobalMetadata = Object.fromEntries(
-      GLOBAL_FIELDS.map(([key]) => [key, typeof rawGlobal[key] === 'string' ? rawGlobal[key].trim() : '']),
+      GLOBAL_FIELDS.map(([key]) => {
+        const value = rawGlobal[key];
+        if (key.endsWith('Tags') && Array.isArray(value)) {
+          return [key, value.filter((tag): tag is string => typeof tag === 'string').join(', ')];
+        }
+        return [key, typeof value === 'string' ? value.trim() : ''];
+      }),
     );
     Object.assign(globalMetadata, resolveLyricalEvocation(globalMetadata, {
       instrumental: bundle.global.isInstrumental,
       heard: { lyrics: bundle.global.lyricalEvocation, lyricsTags: bundle.global.lyricalTags.join(', ') },
       research,
     }));
+
+    for (const { descriptionKey, tagKey } of GLOBAL_MATRIX_FIELDS) {
+      const specialistTags = descriptionKey === 'lyrics'
+        ? bundle.global.lyricalTags
+        : bundle.global[descriptionKey as keyof typeof bundle.global];
+      const candidates = Array.isArray(specialistTags)
+        ? specialistTags
+        : specialistTags && typeof specialistTags === 'object' && 'tags' in specialistTags ? specialistTags.tags : [];
+      const description = globalMetadata[descriptionKey] ?? '';
+      const supported = candidates.filter(tag => mentionsGlobalTag(description, tag));
+      globalMetadata[tagKey] = globalTags([...globalTags(globalMetadata[tagKey]), ...supported].join(', ')).join(', ');
+    }
 
     const segmentConfidence: SegmentConfidence[] = Array.isArray(raw.segmentConfidence)
       ? raw.segmentConfidence.map((c: any) => ({

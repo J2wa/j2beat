@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {GLOBAL_MATRIX_FIELDS} from '../shared/globalMatrix.ts';
+import {applyScopedRevision} from '../src/utils/scopedRevision.ts';
 import {parseAnnotation, serializeAnnotation} from '../src/utils/annotationForm.ts';
 import {attachResearch, splitResearch, type ResearchReport} from '../shared/research.ts';
 
@@ -53,3 +55,21 @@ assert.equal(splitResearch(serialized).audioQaIncomplete, true);
 assert.deepEqual(splitResearch(serialized).research, {...research,searchEntryPoint:undefined});
 assert.equal(parseAnnotation('Global Musical Matrix\n22. Lyrical Evocation: No words.\nLyrics & Song Structure: Instrumental').globalMetadata.lyrics, 'No words.');
 console.log('Passed editable timeline and trailing metadata round-trip with research.');
+
+const generatedMatrix = Object.fromEntries(GLOBAL_MATRIX_FIELDS.flatMap(({tagKey, descriptionKey}) =>
+  [[tagKey, 'Clear, Distinct'], [descriptionKey, 'Clear and distinct details.']],
+));
+const revisedDraft = serializeAnnotation(
+  parsed.sections.map(section => ({...section, description: 'Piano plays a revised phrase.', instruments: 'Drums'})),
+  {...generatedMatrix, songTitle: 'Different title'},
+);
+const matrixRevision = parseAnnotation(applyScopedRevision(serialized, revisedDraft, 'matrix'));
+assert.deepEqual(matrixRevision.sections, parsed.sections);
+assert.equal(matrixRevision.globalMetadata.mixTags, 'Clear, Distinct');
+assert.equal(matrixRevision.globalMetadata.songTitle, 'Early Rising');
+const sectionRevision = parseAnnotation(applyScopedRevision(serialized, revisedDraft, 'sections'));
+assert.deepEqual(sectionRevision.globalMetadata, parsed.globalMetadata);
+assert.equal(sectionRevision.sections[0].description, 'Piano plays a revised phrase.');
+assert.equal(sectionRevision.sections[0].instruments, parsed.sections[0].instruments);
+assert.throws(() => applyScopedRevision(serialized, revisedDraft.replace('01:00', '01:01'), 'sections'), /existing section time/);
+assert.throws(() => applyScopedRevision(serialized, serialized, 'matrix'), /all Global Matrix fields/);

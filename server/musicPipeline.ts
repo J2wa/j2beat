@@ -36,7 +36,7 @@ AUDIO QA: Listen to the original audio alongside the draft supplied in the reque
 - Keep all tags in everyday words or short natural phrases, with no fixed two-word pattern. Preserve useful genre and instrument names and supported musical meaning. Avoid inflated labels such as virtuosic or pristine studio sound.
 - Replace vague descriptions with audible details. Catch overlooked entrances, dropouts, fills, or shifts inside the row. Describe recurring sections independently.
 - Check that descriptions of feel are supported by the recording and explain which playing choice, musical interaction, or arrangement change makes it feel that way. Qualify or remove unsupported impressions.
-- Check that Global Musical Matrix fields address their distinct purposes. Preserve supported source citations and keep external research separate from audible claims. Keep a cited lyrical theme when the song match is supported, even if the words in this recording are unclear.
+- Check every Global Musical Matrix tag list. If there are fewer than two distinct tags for an applicable field, look for additional supported details in the recording and include them in both the tags and the description. Keep every distinct supported tag. Check that Global Musical Matrix fields address their distinct purposes. Preserve supported source citations and keep external research separate from audible claims. Keep a cited lyrical theme when the song match is supported, even if the words in this recording are unclear.
 - Preserve the full timeline, field labels, output format, and supported content. Return the entire annotation with any necessary corrections, without QA notes. If the draft already passes, return it in full.`;
 
 export function cleanEvidence(raw: string, duration: number) {
@@ -115,17 +115,17 @@ function keepsDraftFormat(draft: string, reviewed: string): boolean {
   return originalFields.length === reviewedFields.length && originalFields.every((field, index) => field === reviewedFields[index]);
 }
 
-export async function generateMusicAnnotation(request: any, duration: number, generate = generateWithFallback, research = researchSong) {
+export async function generateMusicAnnotation(request: any, duration: number, generate = generateWithFallback, research = researchSong, fixedStarts?: number[]) {
   const audioFiles = new GeminiAudioFiles();
   const generatePass: typeof generateWithFallback = (pass, options) => generate(pass, {...options, audioFiles});
   try {
-    return await runMusicAnnotation(request, duration, generatePass, research);
+    return await runMusicAnnotation(request, duration, generatePass, research, fixedStarts);
   } finally {
     await audioFiles.dispose();
   }
 }
 
-async function runMusicAnnotation(request: any, duration: number, generate: typeof generateWithFallback, research: typeof researchSong) {
+async function runMusicAnnotation(request: any, duration: number, generate: typeof generateWithFallback, research: typeof researchSong, fixedStarts?: number[]) {
   const deadline = Date.now() + 240000;
   const neon = request.model === GEMINI_NEON_MODEL;
   // Give the required draft first claim to Neon's remaining time. Research and
@@ -133,35 +133,37 @@ async function runMusicAnnotation(request: any, duration: number, generate: type
   const draftDeadline = neon ? deadline : deadline - 50000;
   const neonPreparationDeadline = deadline - 110000;
   let evidence: ReturnType<typeof cleanEvidence> | undefined;
-  try {
-    reportProgress('Analyzing audio');
-    const listeningRequest = {
-      model: request.model,
-      contents: [{parts: [
-        {text: `Analyze the audio. Supplied duration: ${duration > 0 ? `${duration} seconds` : 'unknown'}.`},
-        ...request.contents.flatMap((c:any) => c.parts),
-      ]}],
-      config: {systemInstruction:EVIDENCE_PROMPT, responseMimeType:'application/json'},
-    };
-    let result = await generate(listeningRequest, {deadline: Math.min(deadline, Date.now() + (neon ? 65000 : 45000)), maxAttempts:1});
-    evidence = cleanEvidence(result.text, duration);
-    const missing = coverageIssues(evidence.sections, duration);
-    if (missing.length) {
-      reportProgress('Rechecking full-track coverage');
-      result = await generate({...listeningRequest, config:{...listeningRequest.config,
-        systemInstruction:EVIDENCE_PROMPT + '\nThe previous listening pass was incomplete: '+missing.join('; ')+'. Listen again to the original audio and return the complete timeline. Do not stretch the last interval or fabricate observations.'}},
-        {deadline:Math.min(deadline, Date.now()+45000), maxAttempts:1});
+  if (!fixedStarts?.length) {
+    try {
+      reportProgress('Analyzing audio');
+      const listeningRequest = {
+        model: request.model,
+        contents: [{parts: [
+          {text: `Analyze the audio. Supplied duration: ${duration > 0 ? `${duration} seconds` : 'unknown'}.`},
+          ...request.contents.flatMap((c:any) => c.parts),
+        ]}],
+        config: {systemInstruction:EVIDENCE_PROMPT, responseMimeType:'application/json'},
+      };
+      let result = await generate(listeningRequest, {deadline: Math.min(deadline, Date.now() + (neon ? 65000 : 45000)), maxAttempts:1});
       evidence = cleanEvidence(result.text, duration);
-      if (coverageIssues(evidence.sections, duration).length) evidence = undefined;
+      const missing = coverageIssues(evidence.sections, duration);
+      if (missing.length) {
+        reportProgress('Rechecking full-track coverage');
+        result = await generate({...listeningRequest, config:{...listeningRequest.config,
+          systemInstruction:EVIDENCE_PROMPT + '\nThe previous listening pass was incomplete: '+missing.join('; ')+'. Listen again to the original audio and return the complete timeline. Do not stretch the last interval or fabricate observations.'}},
+          {deadline:Math.min(deadline, Date.now()+45000), maxAttempts:1});
+        evidence = cleanEvidence(result.text, duration);
+        if (coverageIssues(evidence.sections, duration).length) evidence = undefined;
+      }
+    } catch (error) {
+      if (error instanceof AnalysisError && neon && ['AI_NEON_ACCESS', 'AI_AUTH', 'AI_AUDIO_TIMEOUT'].includes(error.code)) throw error;
+      // Incomplete notes must never become the sole evidence.
+      evidence = undefined;
     }
-  } catch (error) {
-    if (error instanceof AnalysisError && neon && ['AI_NEON_ACCESS', 'AI_AUTH', 'AI_AUDIO_TIMEOUT'].includes(error.code)) throw error;
-    // Incomplete notes must never become the sole evidence.
-    evidence = undefined;
   }
   const researchDeadline = neon ? Math.min(neonPreparationDeadline, Date.now() + 22000) : draftDeadline;
   let songResearch: ResearchReport = unavailableResearch();
-  if (!neon || researchDeadline - Date.now() >= 5000) {
+  if (!fixedStarts?.length && (!neon || researchDeadline - Date.now() >= 5000)) {
     reportProgress('Searching Google for song context');
     try { songResearch = await research(request, evidence, researchDeadline); }
     catch { /* Annotation can use the uploaded audio when research is unavailable. */ }
@@ -173,8 +175,18 @@ async function runMusicAnnotation(request: any, duration: number, generate: type
     ? request.contents.map((c:any) => ({...c, parts:c.parts.filter((p:any) => typeof p.text === 'string')}))
     : request.contents;
   reportProgress(evidence ? 'Writing annotation from analysis' : 'Analyzing and writing directly');
+  const lockedTimeline = fixedStarts?.length
+    ? `\nLOCKED SECTION STARTS in seconds: ${fixedStarts.join(', ')}. Keep exactly these starts in exactly this order. This takes precedence over any rule to split or move sections. Rewrite all narrative descriptions using the recording and the existing section intervals.`
+    : '';
+  const draftIssues = (text: string) => {
+    if (!fixedStarts?.length) return timelineIssues(text, duration, evidence?.sections.map(section => section.start));
+    const starts = timelineStarts(text);
+    return starts.length === fixedStarts.length && starts.every((start, index) => start === fixedStarts[index])
+      ? []
+      : ['Return the exact locked section starts in order'];
+  };
   const finalRequest = {...request, contents, config:{...request.config, systemInstruction:request.config.systemInstruction+instruction+researchInstruction(songResearch)+segmentWritingHints(evidence?.sections.length ?? 0)
-    + `\nFULL DURATION: ${duration} seconds. Preserve EVERY listening interval in order using Start Time fields. Cover zero through the actual recording end. No segment may exceed 60 seconds. Never call an early pause the outro or invent silence to cover missing audio.`}};
+    + `\nFULL DURATION: ${duration} seconds. Preserve EVERY listening interval in order using Start Time fields. Cover zero through the actual recording end. No segment may exceed 60 seconds. Never call an early pause the outro or invent silence to cover missing audio.` + lockedTimeline}};
   const generateDraft = async (pass: typeof finalRequest, activity: string) => {
     try {
       return await generate(pass, {deadline:draftDeadline, metadataOnly:!!evidence});
@@ -186,18 +198,18 @@ async function runMusicAnnotation(request: any, duration: number, generate: type
     }
   };
   let result = await generateDraft(finalRequest, evidence ? 'writing the annotation' : 'listening to the track and writing the annotation');
-  let issues = timelineIssues(result.text, duration, evidence?.sections.map(s=>s.start));
+  let issues = draftIssues(result.text);
   if (issues.length) {
     reportProgress('Repairing incomplete timeline');
     result = await generateDraft({...finalRequest, config:{...finalRequest.config,
       systemInstruction:finalRequest.config.systemInstruction+'\nYour previous timeline failed validation: '+issues.join('; ')+'. Return a corrected complete annotation from the supplied evidence. Do not fabricate or mechanically pad segments.'}},
       'repairing the timeline');
-    issues = timelineIssues(result.text, duration, evidence?.sections.map(s=>s.start));
+    issues = draftIssues(result.text);
     if (issues.length) throw new AnalysisError('AI_INCOMPLETE',502,'The AI could not verify segmentation across the full recording. Please retry or choose another model; an incomplete timeline has not been saved.');
   }
   let audioQaIncomplete = true;
   const reviewDeadline = neon ? Math.min(deadline, Date.now() + 25000) : deadline;
-  if (reviewDeadline - Date.now() > (neon ? 12000 : 0) && request.contents.some((content: any) => content.parts.some((part: any) => part.inlineData?.data))) {
+  if (!fixedStarts?.length && reviewDeadline - Date.now() > (neon ? 12000 : 0) && request.contents.some((content: any) => content.parts.some((part: any) => part.inlineData?.data))) {
     reportProgress('Reviewing draft against audio');
     try {
       const reviewed = await generate({
@@ -209,7 +221,7 @@ async function runMusicAnnotation(request: any, duration: number, generate: type
         config: {...request.config, systemInstruction: request.config.systemInstruction + researchInstruction(songResearch) + AUDIO_QA_PROMPT
           + `\nConfirm the opening and closing labels match the audio. Check the ending description and the whole-song requirements.\n${GOLDEN_NARRATIVE_RULES}\n${GOLDEN_GLOBAL_RULES}\n${MELODY_INSTRUCTION}`},
       }, {deadline:reviewDeadline, maxAttempts:1});
-      if (!timelineIssues(reviewed.text, duration, evidence?.sections.map(s=>s.start)).length && keepsDraftFormat(result.text, reviewed.text)) {
+      if (!draftIssues(reviewed.text).length && keepsDraftFormat(result.text, reviewed.text)) {
         result = reviewed;
         audioQaIncomplete = false;
       }
