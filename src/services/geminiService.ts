@@ -15,7 +15,15 @@ function errorMessage(value: unknown, fallback: string): string {
 export interface SwarmAnnotateResponse {
   text: string;
   runId: string | null;
+  draftId?: string;
+  incomplete?: boolean;
   swarmMeta?: SwarmRunMeta;
+}
+
+export class AnnotationGenerationError extends Error {
+  constructor(message: string, public code?: string) {
+    super(message);
+  }
 }
 // Provider calls and prompt assembly run in the server function.
 async function requestPayload(audioFile: File, options: Record<string, unknown>, onPreview?: (text: string) => void): Promise<SwarmAnnotateResponse> {
@@ -70,8 +78,8 @@ async function requestPayload(audioFile: File, options: Record<string, unknown>,
           const event = JSON.parse(line);
           if(event.stage) progress(event.stage);
           if(typeof event.preview === 'string') onPreview?.(event.preview);
-          if(event.error) throw new Error(errorMessage(event.error, 'AI analysis failed. Your input is preserved. Please retry.'));
-          if(event.text) result = { text: event.text, runId: event.runId ?? null, swarmMeta: event.swarmMeta };
+          if(event.error) throw new AnnotationGenerationError(errorMessage(event.error, 'AI analysis failed. Your input is preserved. Please retry.'), event.code);
+          if(event.text) result = { text: event.text, runId: event.runId ?? null, draftId: event.draftId, incomplete: event.incomplete, swarmMeta: event.swarmMeta };
         }
         if(done) break;
       }
@@ -83,9 +91,9 @@ async function requestPayload(audioFile: File, options: Record<string, unknown>,
     progress('Finished'); return result;
   }
   const body = await response.json().catch(() => ({error: response.status === 504 ? 'The analysis server timed out. Try a shorter clip or switch analysis modes.' : `Analysis server returned an unexpected response (HTTP ${response.status}). Please retry.`}));
-  if (!response.ok) throw new Error(errorMessage(body.error, `Analysis failed (HTTP ${response.status}). Your input is preserved. Please retry.`));
+  if (!response.ok) throw new AnnotationGenerationError(errorMessage(body.error, `Analysis failed (HTTP ${response.status}). Your input is preserved. Please retry.`), body.code);
   if (!body.text) throw new Error('The server returned an empty annotation. Please retry.');
-  return { text: body.text, runId: body.runId ?? null, swarmMeta: body.swarmMeta };
+  return { text: body.text, runId: body.runId ?? null, draftId: body.draftId, incomplete: body.incomplete, swarmMeta: body.swarmMeta };
 }
 async function request(audioFile: File, options: Record<string, unknown>): Promise<string> {
   return (await requestPayload(audioFile, options)).text;

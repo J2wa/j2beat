@@ -1,4 +1,5 @@
 import { withAdminGeminiKey } from '../server/adminGeminiKeys.js';
+import { AnnotationDraftError, clearPendingAnnotation, getPendingAnnotation } from '../server/annotationDraft.js';
 import { listRunHistory, readRunCursor } from '../server/runHistory.js';
 import { computeAnnotationDiff } from '../shared/annotationDiff.js';
 import { parseAnnotation } from '../shared/annotationParser.js';
@@ -27,6 +28,14 @@ async function handler(req: any, res: any) {
   res.setHeader('Cache-Control', 'no-store');
 
   if (req.method === 'GET') {
+    if (req.query?.view === 'pending') {
+      try {
+        return res.status(200).json({ pending: await getPendingAnnotation(session(req)!.name) });
+      } catch (error) {
+        if (error instanceof AnnotationDraftError) return res.status(error.status).json({ error: error.message });
+        throw error;
+      }
+    }
     if (req.query?.view === 'history') {
       const user = session(req)!;
       const filter = req.query.account;
@@ -92,8 +101,26 @@ async function handler(req: any, res: any) {
     return res.status(400).json({ error: 'Provide the finalized annotation text.' });
   }
 
-  const runId = typeof b.runId === 'string' && b.runId.trim() ? b.runId.trim() : null;
-  let initialText = typeof b.initialText === 'string' ? b.initialText : '';
+  const requestedRunId = typeof b.runId === 'string' && b.runId.trim() ? b.runId.trim() : null;
+  const account = currentUser!.name;
+  let draft: Awaited<ReturnType<typeof getPendingAnnotation>>;
+  try {
+    draft = await getPendingAnnotation(account);
+  } catch (error) {
+    if (error instanceof AnnotationDraftError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
+  if (b.draftId != null && (typeof b.draftId !== 'string' || draft?.id !== b.draftId)) {
+    return res.status(409).json({ error: 'This draft is no longer pending. Reload Studio to check its status.' });
+  }
+  const matchesPending = draft && (
+    b.draftId === draft.id ||
+    (requestedRunId && requestedRunId === draft.runId) ||
+    (!draft.runId && b.initialText === draft.text)
+  );
+  const pending = matchesPending ? draft : null;
+  const runId = pending ? pending.runId : requestedRunId;
+  let initialText = pending?.text ?? (typeof b.initialText === 'string' ? b.initialText : '');
   if (!initialText && runId) {
     const existing = await getRunById(runId);
     initialText = existing?.initial_ai_output ?? b.finalText;
@@ -118,12 +145,14 @@ async function handler(req: any, res: any) {
     : null;
 
   const isAdmin = currentUser?.role === 'admin';
+  const database = isSupabaseConfigured();
   const requestedGold = Boolean(b.isGold);
   const requestedHoldout = isAdmin && Boolean(b.isEvalHoldout);
 
   try {
     const saved = await finalizeRun({
       runId,
+      standaloneId: pending && !runId ? pending.id : undefined,
       finalizedBy: currentUser?.name ?? null,
       trackName: typeof b.trackName === 'string' && b.trackName.trim() ? b.trackName.trim() : parsed.globalMetadata.songTitle || 'Untitled track',
       audioDurationSec: typeof b.audioDuration === 'number' && Number.isFinite(b.audioDuration) ? b.audioDuration : 0,
@@ -138,15 +167,18 @@ async function handler(req: any, res: any) {
       structuredDiff: diff,
       embedding,
     });
+    if (database && !saved.id) throw new Error('The database did not confirm the final annotation. Please try again.');
+    if (pending) await clearPendingAnnotation(account, pending.id);
 
     return res.status(200).json({
-      supabaseConfigured: isSupabaseConfigured(),
+      supabaseConfigured: database,
       finalId: saved.id,
       isGold: saved.isGold,
       isEvalHoldout: saved.isEvalHoldout,
       diff,
     });
   } catch (error) {
+    if (error instanceof AnnotationDraftError) return res.status(error.status).json({ error: error.message });
     return res.status(502).json({ error: error instanceof Error ? error.message : 'Could not save finalized annotation.' });
   }
 }

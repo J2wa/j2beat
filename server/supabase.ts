@@ -178,6 +178,7 @@ export async function saveRevision(input: {
 
 export async function finalizeRun(input: {
   runId?: string | null;
+  standaloneId?: string;
   finalizedBy?: string | null;
   trackName: string;
   audioDurationSec: number;
@@ -196,6 +197,7 @@ export async function finalizeRun(input: {
   if (!db) return { id: null, isGold: input.isGold, isEvalHoldout: Boolean(input.isEvalHoldout) };
 
   const payload = {
+    ...(input.standaloneId ? { id: input.standaloneId } : {}),
     run_id: input.runId || null,
     updated_at: new Date().toISOString(),
     finalized_by: input.finalizedBy ?? null,
@@ -217,7 +219,9 @@ export async function finalizeRun(input: {
 
   const query = input.runId
     ? db.from('final_annotations').upsert(payload, { onConflict: 'run_id' }).select('id, is_gold, is_eval_holdout').single()
-    : db.from('final_annotations').insert(payload).select('id, is_gold, is_eval_holdout').single();
+    : input.standaloneId
+      ? db.from('final_annotations').upsert(payload, { onConflict: 'id' }).select('id, is_gold, is_eval_holdout').single()
+      : db.from('final_annotations').insert(payload).select('id, is_gold, is_eval_holdout').single();
 
   const { data, error } = await query;
   if (error) throw new Error(error.message);

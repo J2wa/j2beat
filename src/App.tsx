@@ -56,8 +56,10 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { annotateAudioSwarm, refineAnnotation } from "./services/geminiService";
+import { annotateAudioSwarm, AnnotationGenerationError, refineAnnotation } from "./services/geminiService";
+import { ANNOTATION_PENDING, type PendingAnnotation } from '../shared/annotationDraft';
 import {
+  fetchPendingAnnotation,
   fetchTeamLibrary,
   finalizeRun,
   logRevision,
@@ -74,6 +76,7 @@ import { musicProseFields } from "../shared/musicHumanizer";
 import { DescriptionRevision } from "./components/DescriptionRevision";
 import { MusicHumanizer } from "./components/MusicHumanizer";
 import { GuidanceDialog } from "./components/GuidanceDialog";
+import { FinalizeAnnotationDialog } from "./components/FinalizeAnnotationDialog";
 import { MusicPlayer, formatTime } from "./components/MusicPlayer";
 import { AcesDistortionLoader } from "./components/AcesDistortionLoader";
 
@@ -88,6 +91,19 @@ const RESULT_TABS = [
   { id: 'raw', label: 'Raw' },
 ] as const;
 type ResultTab = typeof RESULT_TABS[number]['id'];
+type ArchiveItem = {
+  id: string;
+  name: string;
+  text: string;
+  date: string;
+  runId?: string | null;
+  draftId?: string | null;
+  finalized?: boolean;
+  audioPath?: string;
+  expiresAt?: number;
+  sourceUrl?: string;
+  duration?: number;
+};
 
 function stageIndexForMessage(stage: string): number {
   if (/Humanizing/i.test(stage)) return 5;
@@ -201,7 +217,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     try { localStorage.setItem('aces_music_swarm_mode', mode); } catch {}
   }, []);
   const [view, setView] = useState<'workspace' | 'guidelines' | 'archive'>('workspace');
-  const [archive, setArchive] = useState<Array<{id: string; name: string; text: string; date: string; runId?: string | null; audioPath?: string; expiresAt?: number; sourceUrl?: string; duration?: number}>>(() => {
+  const [archive, setArchive] = useState<ArchiveItem[]>(() => {
     try { return JSON.parse(localStorage.getItem('aces_music_archive_v1') || '[]'); } catch { return []; }
   });
   useEffect(() => {
@@ -273,11 +289,23 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   const [rightsConfirmed,setRightsConfirmed]=useState(()=>{try{return sessionStorage.getItem('aces_spotify_rights')==='1';}catch{return false;}});useEffect(()=>{try{if(rightsConfirmed)sessionStorage.setItem('aces_spotify_rights','1');else sessionStorage.removeItem('aces_spotify_rights');}catch{}},[rightsConfirmed]);
   const deletedAudioPaths=useRef(new Set<string>());
   const currentArchiveId = useRef<string | null>(null);
-  const saveAnnotation = useCallback((text: string, audioFile: File | null, audioDuration: number, existingId?: string | null, runId?: string | null) => {
-    const id = existingId || currentArchiveId.current || crypto.randomUUID();
-    currentArchiveId.current = id;
+  const currentDraftId = useRef<string | null>(null);
+  const saveAnnotation = useCallback((
+    text: string, audioFile: File | null, audioDuration: number, existingId?: string | null, runId?: string | null,
+    details?: { finalized?: boolean; name?: string; draftId?: string | null; keepCurrent?: boolean },
+  ) => {
+    const id = existingId || (details?.keepCurrent ? null : currentArchiveId.current) || crypto.randomUUID();
+    if (!details?.keepCurrent) currentArchiveId.current = id;
     const previous = archive.find(item => item.id === id);
-    const entry = {id, runId: runId === undefined ? previous?.runId : runId, name: audioFile?.name || previous?.name || 'Untitled annotation', text, date: new Date().toISOString(), duration:audioDuration, audioPath:importedSource.current?.path, expiresAt:importedSource.current?.expiresAt, sourceUrl:importedSource.current?.sourceUrl};
+    const source = details?.keepCurrent ? undefined : importedSource.current;
+    const entry: ArchiveItem = {
+      id, text, date: new Date().toISOString(), duration: audioDuration,
+      name: details?.name || audioFile?.name || previous?.name || 'Untitled annotation',
+      runId: runId === undefined ? previous?.runId : runId,
+      draftId: details?.draftId ?? (details?.keepCurrent ? previous?.draftId : currentDraftId.current ?? previous?.draftId),
+      finalized: details?.finalized ?? (previous?.text === text && previous.finalized === true),
+      audioPath: source?.path, expiresAt: source?.expiresAt, sourceUrl: source?.sourceUrl,
+    };
     const next = [entry, ...archive.filter(item => item.id !== id && (item.text !== IMPORTED_TRACK_NOTE || !deletedAudioPaths.current.has(item.audioPath || '')))
       .map(item=>deletedAudioPaths.current.has(item.audioPath||'')?{...item,audioPath:undefined}:item)].slice(0, 30);
     try { localStorage.setItem('aces_music_archive_v1', JSON.stringify(next)); setArchive(next); }
@@ -304,6 +332,32 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   const [isFinalizing, setIsFinalizing] = useState(false);
   const [markAsGold, setMarkAsGold] = useState(false);
   const [finalizedResult, setFinalizedResult] = useState<FinalizeRunResult | null>(null);
+  const [finalizedText, setFinalizedText] = useState<string | null>(null);
+  const [pendingAnnotation, setPendingAnnotation] = useState<PendingAnnotation | null>(null);
+  const [finalizePrompt, setFinalizePrompt] = useState(false);
+  const [finalizeError, setFinalizeError] = useState<string | null>(null);
+  const pendingRequest = useRef<AbortController | null>(null);
+  const rememberPending = useCallback((pending: PendingAnnotation | null) => {
+    pendingRequest.current?.abort();
+    setPendingAnnotation(pending);
+  }, []);
+  const refreshPending = useCallback(async () => {
+    pendingRequest.current?.abort();
+    const request = new AbortController();
+    pendingRequest.current = request;
+    const pending = await fetchPendingAnnotation(request.signal);
+    if (!request.signal.aborted) setPendingAnnotation(pending);
+    return pending;
+  }, []);
+  useEffect(() => {
+    const checkPending = () => void refreshPending().catch(() => {});
+    checkPending();
+    window.addEventListener('focus', checkPending);
+    return () => {
+      pendingRequest.current?.abort();
+      window.removeEventListener('focus', checkPending);
+    };
+  }, [refreshPending]);
   const [splitMarkers, setSplitMarkers] = useState<number[]>([]);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -334,6 +388,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     vocals: "",
   });
   const [result, setResult] = useState<string | null>(null);
+  const needsFinalization = Boolean(pendingAnnotation || (result && (result !== finalizedText || isEditing)));
   const [humanizationNotice, setHumanizationNotice] = useState("");
   const proseFields = useMemo(()=>musicProseFields(result || ""),[result]);
   const liveLintReport = useMemo(() => (result ? lintAnnotation(result, duration) : null), [result, duration]);
@@ -615,6 +670,8 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       audioRef.current?.pause();
       setCurrentTime(0); setDuration(0); setIsPlaying(false); setActiveSegment(null);
       setFile(selectedFile);
+      currentDraftId.current = null;
+      setIsEditing(false);
       setSplitMarkers([]);
       setAudioUrl(URL.createObjectURL(selectedFile));
       setResult(null);
@@ -626,6 +683,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       setResultTab('timeline');
       setQuickTagsIdx(null);
       setFinalizedResult(null);
+      setFinalizedText(null);
       setSurgicalIndex(null);
       setError(null);
     } else {
@@ -678,7 +736,32 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     (activeMode.requiresNeonKey ? studioNeonAvailable : serviceReady === true),
   );
 
+  const showFinalizePrompt = () => {
+    setGuidanceDialog(null);
+    setFinalizeError(null);
+    setFinalizePrompt(true);
+  };
+
+  const allowGeneration = () => {
+    if (!needsFinalization) return true;
+    showFinalizePrompt();
+    return false;
+  };
+
+  const handleGenerationBlocked = async (cause: unknown) => {
+    if (!(cause instanceof AnnotationGenerationError) || cause.code !== ANNOTATION_PENDING) return false;
+    try {
+      const pending = await refreshPending();
+      if (!pending) return false;
+      showFinalizePrompt();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const handleProcess = async () => {
+    if (!allowGeneration()) return;
     if (!file || !canAnalyze || !activeMode) return;
     if (credits < GENERATE_COST) {
       setError(
@@ -700,9 +783,11 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     setQuickTagsIdx(null);
     setUserFeedback("");
     setFinalizedResult(null);
+    setFinalizedText(null);
     setMarkAsGold(false);
     setError(null);
     currentArchiveId.current = null;
+    currentDraftId.current = null;
     let receivedDraft = '';
     try {
       setHumanizationNotice("");
@@ -719,6 +804,10 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       });
       const annotation = swarmRes.text;
       receivedDraft = '';
+      currentDraftId.current = swarmRes.draftId ?? null;
+      if (swarmRes.draftId) rememberPending({
+        id: swarmRes.draftId, runId: swarmRes.runId, trackName: file.name, duration, text: annotation,
+      });
       setCurrentRunId(swarmRes.runId);
       setInitialAiDraft(annotation);
       setRevisionHistory([{ id: `rev-${Date.now()}-init`, label: 'Initial AI Draft', timestamp: Date.now(), text: annotation }]);
@@ -728,10 +817,11 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         const completion = swarmRes.swarmMeta.humanizedAutomatically ? 'finished with polished wording' : 'completed';
         setHumanizationNotice(`${activeMode.label} ${completion}. Est. $${cost}.`);
       }
-      setCredits((prev) => prev - GENERATE_COST);
+      if (swarmRes.incomplete) setHumanizationNotice('Draft recovered. Tag review did not finish.');
+      else setCredits((prev) => prev - GENERATE_COST);
       setResult(annotation);
       const savedPath=importedSource.current?.path;
-      if(savedPath){
+      if(savedPath && !swarmRes.incomplete){
         try{
           const cleanup=await fetch('/api/audio?path='+encodeURIComponent(savedPath),{method:'DELETE'});
           if(!cleanup.ok)throw new Error('cleanup');
@@ -743,8 +833,9 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       parseSections(annotation);
       playNotificationSound();
     } catch (err) {
-      console.error(err);
-      if (receivedDraft) {
+      if (await handleGenerationBlocked(err)) {
+        return;
+      } else if (receivedDraft) {
         setResult(receivedDraft);
         parseSections(receivedDraft);
         setInitialAiDraft(receivedDraft);
@@ -816,6 +907,8 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     setResultTab('timeline');
     setQuickTagsIdx(null);
     setFinalizedResult(null);
+    setFinalizedText(null);
+    setIsEditing(false);
     try {
       if (item.audioPath) {
         const audio = await loadStoredAudio(item.audioPath, item.name);
@@ -824,6 +917,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       }
       else {audioRef.current?.pause();setFile(null);setAudioUrl(null);importedSource.current=null;setDuration(item.duration||0);setSections([]);}
       currentArchiveId.current = item.id;
+      currentDraftId.current = item.draftId ?? null;
       setCurrentRunId(item.runId ?? null);
       if (item.text === IMPORTED_TRACK_NOTE) {
         setResult(null);
@@ -832,6 +926,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         setRevisionHistory([]);
       } else {
         setResult(item.text);
+        setFinalizedText(item.finalized ? item.text : null);
         setInitialAiDraft(item.text);
         setRevisionHistory([{ id: `rev-${Date.now()}-loaded`, label: 'Loaded draft', timestamp: Date.now(), text: item.text }]);
         parseSections(item.text);
@@ -950,24 +1045,86 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     }
   };
 
-  const handleFinalizeRun = async () => {
-    if (!result || isFinalizing || isProcessing || isRefining || isHumanizing || isSurgicalBusy) return;
+  const pendingIsOpen = !!pendingAnnotation && !!result && (
+    currentDraftId.current === pendingAnnotation.id || (!!currentRunId && pendingAnnotation.runId === currentRunId)
+  );
+  const savedPending = pendingAnnotation && archive.find(item => item.draftId === pendingAnnotation.id);
+  const currentTrackName = file?.name || archive.find(item => item.id === currentArchiveId.current)?.name
+    || globalMetadata.songTitle || 'Untitled annotation';
+
+  const reviewPending = () => {
+    setFinalizePrompt(false);
+    setManualMode(false);
+    setView('workspace');
+    if (!pendingAnnotation || pendingIsOpen) return;
+    const text = savedPending?.text ?? pendingAnnotation.text;
+    audioRef.current?.pause();
+    importedSource.current = null;
+    currentArchiveId.current = savedPending?.id ?? null;
+    currentDraftId.current = pendingAnnotation.id;
+    setFile(null);
+    setAudioUrl(null);
+    setDuration(pendingAnnotation.duration);
+    setCurrentRunId(pendingAnnotation.runId);
+    setInitialAiDraft(pendingAnnotation.text);
+    setRevisionHistory([{ id: crypto.randomUUID(), label: 'Recovered pending annotation', timestamp: Date.now(), text }]);
+    setFinalizedResult(null);
+    setFinalizedText(null);
+    setSwarmMeta(null);
+    setIsEditing(false);
+    setResultTab('timeline');
+    setResult(text);
+    parseSections(text);
+    saveAnnotation(text, null, pendingAnnotation.duration, savedPending?.id, pendingAnnotation.runId, { name: pendingAnnotation.trackName });
+  };
+
+  const handleFinalizeRun = async (fromPrompt = false) => {
+    if (isFinalizing || isProcessing || isRefining || isHumanizing || isSurgicalBusy || importing) return;
+    const backgroundDraft = fromPrompt && pendingAnnotation && !pendingIsOpen ? pendingAnnotation : null;
+    const currentText = result && isEditing
+      ? editTab === 'raw' ? ensureFinalOutro(result) : serializeAnnotation(sections, globalMetadata, research, audioQaIncomplete)
+      : result;
+    const text = backgroundDraft ? (savedPending?.text ?? backgroundDraft.text) : currentText;
+    if (!text?.trim()) {
+      const message = 'Add annotation text before finalizing.';
+      if (fromPrompt) setFinalizeError(message);
+      else setError(message);
+      return;
+    }
+    const draftId = backgroundDraft?.id ?? (pendingIsOpen ? pendingAnnotation?.id : undefined);
+    const runId = backgroundDraft ? backgroundDraft.runId : currentRunId;
+    const trackName = backgroundDraft?.trackName ?? (pendingIsOpen ? pendingAnnotation.trackName : currentTrackName);
+    const trackDuration = backgroundDraft?.duration ?? duration;
     setIsFinalizing(true);
     setError(null);
+    setFinalizeError(null);
     try {
       const finalized = await finalizeRun({
-        runId: currentRunId,
-        trackName: file?.name || globalMetadata.songTitle || "Untitled annotation",
-        audioDuration: duration,
-        initialText: initialAiDraft || result,
-        finalText: result,
-        isGold: markAsGold,
+        runId, draftId, trackName,
+        audioDuration: trackDuration,
+        initialText: backgroundDraft?.text || initialAiDraft || text,
+        finalText: text,
+        isGold: !backgroundDraft && markAsGold,
       });
-      setFinalizedResult(finalized);
-      saveAnnotation(result, file, duration, currentArchiveId.current, currentRunId);
+      if (draftId) rememberPending(null);
+      if (!backgroundDraft) {
+        currentDraftId.current = null;
+        setResult(text);
+        parseSections(text);
+        setIsEditing(false);
+        setFinalizedText(text);
+        setFinalizedResult(finalized);
+      }
+      saveAnnotation(text, backgroundDraft ? null : file, trackDuration, backgroundDraft ? savedPending?.id : currentArchiveId.current, runId, {
+        finalized: true, name: trackName, draftId, keepCurrent: !!backgroundDraft,
+      });
+      setFinalizePrompt(false);
+      if (backgroundDraft) setHumanizationNotice(`${trackName} finalized.`);
       playNotificationSound();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not finalize annotation.");
+      const message = err instanceof Error ? err.message : 'Could not finalize annotation.';
+      if (fromPrompt) setFinalizeError(message);
+      else setError(message);
     } finally {
       setIsFinalizing(false);
     }
@@ -988,6 +1145,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   const reset = () => {
     importedSource.current = null;
     currentArchiveId.current = null;
+    currentDraftId.current = null;
     decodedAudioRef.current = null;
     audioRef.current?.pause();
     setCurrentTime(0); setDuration(0); setIsPlaying(false); setActiveSegment(null);
@@ -1005,6 +1163,8 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     setResultTab('timeline');
     setQuickTagsIdx(null);
     setFinalizedResult(null);
+    setFinalizedText(null);
+    setIsEditing(false);
     setSurgicalIndex(null);
     setError(null);
     setIsProcessing(false);
@@ -1181,13 +1341,13 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       );
     }
 
-    if (file) {
+    if (file || needsFinalization) {
       cmds.push({
         id: 'analyze-track',
         group: 'Analysis',
         label: result ? 'Analyze track again' : 'Analyze track',
-        hint: activeMode?.label,
-        disabled: !canAnalyze,
+        hint: needsFinalization ? 'Finalize the current annotation first' : activeMode?.label,
+        disabled: revisionBusy || (!canAnalyze && !needsFinalization),
         run: () => void handleProcess(),
       });
     }
@@ -1351,6 +1511,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     isRefining,
     liveLintReport,
     markAsGold,
+    needsFinalization,
     research,
     result,
     revisionBusy,
@@ -1970,6 +2131,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                         setAudioUrl(null);
                         importedSource.current = null;
                         currentArchiveId.current = null;
+                        currentDraftId.current = null;
                         setDuration(run.audioDurationSec || 0);
                         setCurrentRunId(run.runId);
                         setInitialAiDraft(run.finalOutput);
@@ -1979,6 +2141,9 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                         setResultTab('timeline');
                         setQuickTagsIdx(null);
                         setFinalizedResult(null);
+                        setFinalizedText(run.finalOutput);
+                        setIsEditing(false);
+                        setManualMode(false);
                         parseSections(run.finalOutput);
                         setView('workspace');
                         setError(null);
@@ -2027,6 +2192,12 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         disabled={revisionBusy} />}
       {view === 'workspace' && isAdmin && <AdminGeminiKeyControl disabled={revisionBusy} onSelectionChange={loadStatus} />}
       {view === 'workspace' && isAdmin && <SwarmEvolutionPanel disabled={revisionBusy} />}
+      {view === 'workspace' && pendingAnnotation && !pendingIsOpen && (
+        <div className="service-notice">
+          <p><strong>{pendingAnnotation.trackName}</strong> is waiting to be finalized.</p>
+          <Button disabled={revisionBusy} onClick={reviewPending}>Review pending annotation</Button>
+        </div>
+      )}
       <main
         id="workspace"
         className={cn("studio-workspace", !manualMode && "studio-workspace--automatic")}
@@ -2035,6 +2206,9 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       >
       <ManualMode
         modePicker={modePicker}
+        needsFinalization={needsFinalization}
+        beforeGenerate={allowGeneration}
+        onGenerationBlocked={handleGenerationBlocked}
         swarmMode={paidModelStatus ? activeMode?.id : undefined}
         listeningModel={activeMode?.requiresNeonKey ? GEMINI_NEON_MODEL : writingModel}
         writingModel={writingModel}
@@ -2054,15 +2228,21 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
           audio.play().catch(() => setError("Playback could not start. Try another audio file."));
         }}
         onBusy={setIsProcessing}
-        onComplete={(text, runId) => {
+        onDraftReady={(text, runId, draftId) => {
+          currentArchiveId.current = null;
+          currentDraftId.current = draftId ?? null;
+          if (draftId) rememberPending({ id: draftId, runId, text, trackName: file?.name || 'Untitled annotation', duration });
           setCurrentRunId(runId);
           setInitialAiDraft(text);
           setSwarmMeta(null);
           setResult(text);
           setFinalizedResult(null);
+          setFinalizedText(null);
           parseSections(text);
           setRevisionHistory([{id: crypto.randomUUID(), label: 'Manual annotation', timestamp: Date.now(), text}]);
-          saveAnnotation(text, file, duration, currentArchiveId.current, runId);
+          saveAnnotation(text, file, duration, null, runId);
+        }}
+        onComplete={() => {
           setIsEditing(true);
           setEditTab('form');
           setManualMode(false);
@@ -2117,7 +2297,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
             <Button
               variant="primary"
               className="generate-button"
-              disabled={!canAnalyze}
+              disabled={revisionBusy || (!canAnalyze && !needsFinalization)}
               aria-busy={isProcessing}
               onClick={() => void handleProcess()}
             >
@@ -2845,12 +3025,22 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
 
             {result && !isProcessing && (
               <footer className="annotation-footer">
-                <span><CheckCircle2 size={15} aria-hidden="true" /> {finalizedResult ? 'Final annotation saved' : 'Review the draft against the audio'}</span>
+                <span><CheckCircle2 size={15} aria-hidden="true" /> {result === finalizedText && !isEditing ? 'Final annotation saved' : 'Finalize this draft before generating another'}</span>
               </footer>
             )}
           </div>
         </section>
       </main>
+
+      {finalizePrompt && <FinalizeAnnotationDialog
+        trackName={pendingAnnotation?.trackName ?? currentTrackName}
+        database={supabaseEnabled}
+        saving={isFinalizing}
+        error={finalizeError}
+        onReview={reviewPending}
+        onClose={() => setFinalizePrompt(false)}
+        onFinalize={() => void handleFinalizeRun(true)}
+      />}
 
       {guidanceDialog && <GuidanceDialog
         mode={guidanceDialog}
