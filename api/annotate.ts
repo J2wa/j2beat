@@ -69,7 +69,7 @@ export default async function handler(req: any, res: any) {
  if(streaming) { res.setHeader('Content-Type','application/x-ndjson'); res.setHeader('X-Accel-Buffering','no'); res.flushHeaders(); emit({stage:'Preparing AI analysis'}); }
  try {
    const args = [b.audio, !!b.isSimplified, !!b.isHighAccuracy, b.creativeGuidance || '', b.audioDuration, requestedModel, b.songHint || ''] as const;
-   const payload = await geminiKeyContext.run(access.geminiKey, () => progressContext.run(stage => {if(streaming) emit({stage});}, async () => {
+   const payload = await geminiKeyContext.run(access.geminiKey, () => progressContext.run((stage, preview) => {if(streaming) emit({stage, preview});}, async () => {
     switch (b.action) {
      case 'suggest': return { text: await suggestMusic(b.audio,b.audioDuration,requestedModel,b.suggestionStarts) };
      case 'suggest-global': return { text: await suggestGlobalMusic(b.audio,b.audioDuration,requestedModel,undefined,b.songHint) };

@@ -18,7 +18,7 @@ export interface SwarmAnnotateResponse {
   swarmMeta?: SwarmRunMeta;
 }
 // Provider calls and prompt assembly run in the server function.
-async function requestPayload(audioFile: File, options: Record<string, unknown>): Promise<SwarmAnnotateResponse> {
+async function requestPayload(audioFile: File, options: Record<string, unknown>, onPreview?: (text: string) => void): Promise<SwarmAnnotateResponse> {
   progress('Preparing audio upload');
   let audio: {data?:string;path?:string;type:string};
   const type=audioFile.type || (audioFile.name.endsWith('.wav')?'audio/wav':'audio/mpeg');
@@ -69,6 +69,7 @@ async function requestPayload(audioFile: File, options: Record<string, unknown>)
         for(const line of lines) if(line.trim()) {
           const event = JSON.parse(line);
           if(event.stage) progress(event.stage);
+          if(typeof event.preview === 'string') onPreview?.(event.preview);
           if(event.error) throw new Error(errorMessage(event.error, 'AI analysis failed. Your input is preserved. Please retry.'));
           if(event.text) result = { text: event.text, runId: event.runId ?? null, swarmMeta: event.swarmMeta };
         }
@@ -98,6 +99,7 @@ export function annotateAudioSwarm(
     model?: ModelId;
     swarmMode?: SwarmMode;
     acousticFingerprint?: AcousticFingerprint | null;
+    onPreview?: (text: string) => void;
   } = {},
 ) {
   return requestPayload(audioFile, {
@@ -108,7 +110,7 @@ export function annotateAudioSwarm(
     model: options.model ?? DEFAULT_MODEL,
     swarmMode: options.swarmMode,
     acousticFingerprint: options.acousticFingerprint ?? undefined,
-  });
+  }, options.onPreview);
 }
 export function annotateAudio(audioFile: File, isSimplified = false, isHighAccuracy = false, creativeGuidance = '', audioDuration = 0, model: ModelId = DEFAULT_MODEL) {
   return request(audioFile, {action:'annotate', isSimplified, isHighAccuracy, creativeGuidance, audioDuration, model});

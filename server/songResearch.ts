@@ -8,12 +8,30 @@ export const RESEARCH_PROMPT = `You research songs using Google Search for a mus
 First establish the song, artist and exact version where possible. Search combinations of title, artist, version and short intelligible lyric clues in the song's original language. Prefer artist/label releases, official credits, interviews and reputable music references. Do not identify a recording from generic instrumentation or genre alone. Distinguish covers, live versions, remixes, edited clips and original releases. A filename is only a candidate identity.
 Begin your response with MATCH_SUPPORTED only if search results corroborate specific identifying clues with no unresolved conflict; otherwise begin NO_RELIABLE_MATCH and explain uncertainty. Do not manufacture a match. Search results establish context, not proof that an uploaded recording is that version.
 For a supported match, also search for the meaning or story of the lyrics in their original language and in English. Prefer an artist's explanation or reputable coverage, or use a reliable source for the lyrics to write a brief original English paraphrase. For tracks with lyrics, put one short, source-supported sentence on its own line beginning LYRICAL_THEME: so it can be cited independently. Use this field regardless of the language sung. Omit the line for instrumentals, conflicting song matches, or insufficient evidence. Never reproduce lyrics or a line-by-line translation.
-Actively search for supporting details across all eleven Global Musical Matrix fields, including genre and release era, rhythm, harmony, instrumentation, playing style, standout moments, mood, mix, fidelity, vocal expression and lyrical themes. Seek at least two distinct useful observations per field. Group verified findings by field and identify evidence gaps. Never fabricate a second detail. Distinguish source-reported facts from interpretations. Cite every factual claim with the tool's source support. Flag version-dependent or unverified BPM, key, instruments and production details. Do not invent segment details, timestamps, or melodic movement, or supply missing facts from memory. Keep the brief under 500 words.`;
+Prioritize corroborating the identity, exact version and lyrical theme. Include other source-supported details about the release, credits or production when found. Leave audible traits and tag counts to the listening pass. Never fabricate a second detail. Distinguish source-reported facts from interpretations. Cite every factual claim with the tool's source support. Flag version-dependent or unverified BPM, key, instruments and production details. Do not invent segment details, timestamps, or melodic movement, or supply missing facts from memory. Keep the brief under 500 words.`;
 
 const lyricThemeLabel = /^\s*\*{0,2}LYRICAL_THEME:\*{0,2}\s*/i;
 
 export function unavailableResearch(message = 'Google Search is unavailable. Global fields use listening evidence only.'): ResearchReport {
   return { status: 'unavailable', message, summary: '', sources: [], queries: [] };
+}
+
+// Gemini may return a cited span as UTF-8 byte offsets into one response part.
+function citedText(segment: any, parts: any[]) {
+  if (typeof segment?.text === 'string' && segment.text.trim()) return segment.text;
+  const part = parts[segment?.partIndex ?? 0];
+  const start = segment?.startIndex ?? 0;
+  const end = segment?.endIndex;
+  if (part?.thought || typeof part?.text !== 'string' || !Number.isInteger(start) ||
+      !Number.isInteger(end) || start < 0 || end <= start) return '';
+  const bytes = Buffer.from(part.text);
+  if (end > bytes.length) return '';
+  try { return new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(start, end)); }
+  catch { return ''; }
+}
+
+function verdict(text: string) {
+  return /^\s*(?:#{1,6}\s+)?[*_`]{0,2}(MATCH_SUPPORTED|NO_RELIABLE_MATCH)(?=[*_\s`:.—-]|$)/i.exec(text)?.[1].toUpperCase();
 }
 
 export function researchFromResponse(response: any): ResearchReport {
@@ -31,7 +49,7 @@ export function researchFromResponse(response: any): ResearchReport {
   const lyricalPassages: string[] = [];
   const lyricalLines = raw.split('\n').filter(line => lyricThemeLabel.test(line)).map(line => line.replace(lyricThemeLabel, '').trim());
   for (const support of (metadata?.groundingSupports ?? []).slice(0, 80)) {
-    const text = support.segment?.text;
+    const text = citedText(support.segment, response.candidates[0].content?.parts ?? []);
     const refs = sources.filter(s => support.groundingChunkIndices?.includes(s.id - 1));
     if (typeof text !== 'string' || !text.trim() || !refs.length) continue;
     const excerpt = text.trim().replace(lyricThemeLabel, '');
@@ -42,7 +60,7 @@ export function researchFromResponse(response: any): ResearchReport {
       lyricalPassages.push(passage);
     }
   }
-  const grounded = /^MATCH_SUPPORTED\b/.test(raw) && queries.length > 0 && sources.length > 0 && supported.length > 0;
+  const grounded = verdict(raw) === 'MATCH_SUPPORTED' && sources.length > 0 && supported.length > 0;
   return {
     status: grounded ? 'grounded' : 'unverified',
     message: grounded
@@ -80,10 +98,17 @@ export async function researchSongWithUsage(
   }
   const clues = request.contents.flatMap((c: any) => c.parts).filter((p: any) => typeof p.text === 'string').map((p: any) => splitResearch(p.text).annotation).join('\n').slice(0, 18000);
   const searchDeadline = Math.min(deadline, Date.now() + 55000);
-  const models = request.model === GEMINI_NEON_MODEL ? [GEMINI_NEON_MODEL] : [...new Set([request.model === NEMOTRON_MODEL ? DEFAULT_MODEL : request.model ?? DEFAULT_MODEL, 'gemini-2.5-flash'])];
-  for (const model of models) for (const apiKey of keys) {
+  const selected = request.model === NEMOTRON_MODEL ? DEFAULT_MODEL : request.model ?? DEFAULT_MODEL;
+  const models = selected === GEMINI_NEON_MODEL ? [selected] :
+    [selected, selected === DEFAULT_MODEL ? 'gemini-2.5-flash' : DEFAULT_MODEL];
+  let best: ResearchSongWithUsage | undefined;
+  let failure = 'Google Search returned no usable grounding metadata.';
+  for (const apiKey of keys) for (const [index, model] of models.entries()) {
     const run = generate ?? ((r: any) => new GoogleGenAI({apiKey}).models.generateContent(r));
-    if (Date.now() >= searchDeadline) break;
+    const remaining = searchDeadline - Date.now();
+    if (remaining <= 0) break;
+    // Reserve time for the fallback within the caller’s search budget.
+    const timeout = Math.max(1, Math.min(35000, Math.floor(remaining / (models.length - index))));
     try {
       const response = await run({
         model,
@@ -92,7 +117,7 @@ export async function researchSongWithUsage(
           systemInstruction: RESEARCH_PROMPT,
           tools: [{ googleSearch: {} }],
           ...(model === GEMINI_NEON_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-          httpOptions: { timeout: Math.max(1, Math.min(keys.length > 1 ? 15000 : 35000, searchDeadline - Date.now())) },
+          httpOptions: { timeout },
         },
       });
       const result = researchFromResponse(response);
@@ -104,12 +129,20 @@ export async function researchSongWithUsage(
             outputTokens: Number(meta.candidatesTokenCount ?? 0) + Number(meta.thoughtsTokenCount ?? 0),
           }
         : zeroUsage;
-      if (result.status !== 'unavailable' && result.queries.length) {
-        return { report: result, usage, modelUsed: model };
+      const attempt = { report: result, usage, modelUsed: model };
+      if (result.status === 'grounded') return attempt;
+      if (result.status === 'unverified' && (result.queries.length || result.sources.length || result.searchEntryPoint)) {
+        if (verdict(response.text ?? '') === 'NO_RELIABLE_MATCH') return attempt;
+        best ??= attempt;
       }
-    } catch { /* Bounded Gemini-only fallback; never label OpenRouter as Google Search. */ }
+    } catch (error) {
+      const code = (error as {status?: number} | null)?.status;
+      failure = code === 429 ? 'Google Search quota or rate limit was reached.'
+        : code === 401 || code === 403 ? 'Google Search access was denied for the configured Gemini key.'
+        : 'The Gemini search request failed or timed out.';
+    }
   }
-  return { report: unavailableResearch(), usage: zeroUsage, modelUsed: models[0] ?? DEFAULT_MODEL };
+  return best ?? { report: unavailableResearch(failure + ' Global fields use listening evidence only.'), usage: zeroUsage, modelUsed: models[0] ?? DEFAULT_MODEL };
 }
 
 export async function researchSong(request: any, evidence: unknown, deadline: number, generate?: (request: any) => Promise<any>): Promise<ResearchReport> {
