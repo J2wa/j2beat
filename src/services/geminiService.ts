@@ -112,8 +112,11 @@ export function annotateAudioSwarm(
     acousticFingerprint: options.acousticFingerprint ?? undefined,
   }, options.onPreview);
 }
-export function annotateAudio(audioFile: File, isSimplified = false, isHighAccuracy = false, creativeGuidance = '', audioDuration = 0, model: ModelId = DEFAULT_MODEL) {
-  return request(audioFile, {action:'annotate', isSimplified, isHighAccuracy, creativeGuidance, audioDuration, model});
+export function annotateAudioRun(audioFile: File, isSimplified = false, isHighAccuracy = false, creativeGuidance = '', audioDuration = 0, model: ModelId = DEFAULT_MODEL) {
+  return requestPayload(audioFile, {action:'annotate', isSimplified, isHighAccuracy, creativeGuidance, audioDuration, model});
+}
+export async function annotateAudio(...args: Parameters<typeof annotateAudioRun>): Promise<string> {
+  return (await annotateAudioRun(...args)).text;
 }
 export function refineAnnotation(audioFile: File, previousResult: string, feedback: string, isSimplified = false, isHighAccuracy = false, creativeGuidance = '', audioDuration = 0, model: ModelId = DEFAULT_MODEL, preserveSectionStarts = false) {
   return request(audioFile, {action:'refine', previousResult:splitResearch(previousResult).annotation, feedback, isSimplified, isHighAccuracy, creativeGuidance, audioDuration, model, ...(preserveSectionStarts ? {preserveSectionStarts: true} : {})});

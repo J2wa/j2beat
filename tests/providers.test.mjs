@@ -5,6 +5,7 @@ import { DEFAULT_MODEL, GEMINI_OPTIONS as MODEL_OPTIONS, GEMINI_NEON_MODEL, NEMO
 let calls=[], responses=[], usedKeys=[];
 globalThis.MockGoogleGenAI=class { constructor(options){usedKeys.push(options.apiKey);} files={upload:async()=>{globalThis.uploadCount++;if(globalThis.uploadError)throw globalThis.uploadError;return {name:"files/test",uri:"https://example.test/audio",state:"ACTIVE"};},delete:async()=>{globalThis.deleteCount++;}}; models={list:async()=>globalThis.modelCatalog ?? [],generateContent:async request=>{calls.push(request);const next=responses.shift();if(next instanceof Error)throw next;return next;}}; };
 const source=readFileSync(new URL('../server/providers.ts',import.meta.url),'utf8')
+ .replace("'./runUsage.js'",JSON.stringify(new URL('../server/runUsage.ts',import.meta.url).href))
  .replace("'./apiKeys.js'",JSON.stringify(new URL('../server/apiKeys.ts',import.meta.url).href))
  .replace("'../shared/melody.js'",JSON.stringify(new URL('../shared/melody.ts',import.meta.url).href))
  .replace("import { reportProgress } from './progress.js';", "const reportProgress = () => {};")

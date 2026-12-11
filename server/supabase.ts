@@ -93,7 +93,7 @@ export async function saveInitialRun(input: {
   audioDurationSec: number;
   sourceUrl?: string | null;
   userGuidance?: string;
-  swarmMode: SwarmMode;
+  swarmMode: SwarmMode | 'manual';
   acousticFingerprint?: AcousticFingerprint | null;
   specialistOutputs?: unknown;
   initialAiOutput: string;
@@ -101,7 +101,7 @@ export async function saveInitialRun(input: {
   segmentConfidence: SegmentConfidence[];
   playbookVersion: number;
   modelsUsed: Record<string, string>;
-  tokenUsage: TokenUsage;
+  tokenUsage: TokenUsage & {partial?: boolean};
   estimatedCostUsd: number;
 }): Promise<string | null> {
   const db = getSupabaseClient();

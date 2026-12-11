@@ -1,3 +1,4 @@
+import { recordAnnotation } from '../server/recordAnnotation.js';
 import { DIRECT_UPLOAD_AUDIO_PATH } from '../shared/importExpiry.js';
 import { suggestGlobalMusic, suggestMusic } from '../server/musicSuggestions.js';
 import { geminiApiKeys, geminiKeyContext, paidGeminiApiKey } from '../server/apiKeys.js';
@@ -70,12 +71,13 @@ export default async function handler(req: any, res: any) {
  try {
    const args = [b.audio, !!b.isSimplified, !!b.isHighAccuracy, b.creativeGuidance || '', b.audioDuration, requestedModel, b.songHint || ''] as const;
    const payload = await geminiKeyContext.run(access.geminiKey, () => progressContext.run((stage, preview) => {if(streaming) emit({stage, preview});}, async () => {
+    const legacy = () => recordAnnotation(session(req)!.name, b.songHint || '', b.audioDuration, 'legacy', () => annotateAudio(...args));
     switch (b.action) {
      case 'suggest': return { text: await suggestMusic(b.audio,b.audioDuration,requestedModel,b.suggestionStarts) };
      case 'suggest-global': return { text: await suggestGlobalMusic(b.audio,b.audioDuration,requestedModel,undefined,b.songHint) };
      case 'refine': return { text: await refineAnnotation(b.audio,b.previousResult,b.feedback,...args.slice(1) as [boolean,boolean,string,number,ModelId,string], ...(b.preserveSectionStarts === true ? [true] as const : [])) };
      case 'swarm-annotate': {
-      if (resolvedSwarmMode === 'legacy') return { text: await annotateAudio(...args) };
+      if (resolvedSwarmMode === 'legacy') return legacy();
       const currentUser = session(req)?.name ?? null;
       return runSwarmAnnotation({
        audio: b.audio,
@@ -89,7 +91,7 @@ export default async function handler(req: any, res: any) {
        createdBy: currentUser,
       });
      }
-     default: return { text: await annotateAudio(...args) };
+     default: return legacy();
     }
    }));
    if(streaming) {emit(payload); return res.end();}

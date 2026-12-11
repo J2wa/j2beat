@@ -1,3 +1,4 @@
+import { listRunHistory, readRunCursor } from '../server/runHistory.js';
 import { computeAnnotationDiff } from '../shared/annotationDiff.js';
 import { parseAnnotation } from '../shared/annotationParser.js';
 import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
@@ -25,6 +26,17 @@ export default async function handler(req: any, res: any) {
   res.setHeader('Cache-Control', 'no-store');
 
   if (req.method === 'GET') {
+    if (req.query?.view === 'history') {
+      const user = session(req)!;
+      const filter = req.query.account;
+      if (filter !== undefined && (typeof filter !== 'string' || filter.length > 80)) return res.status(400).json({error:'Invalid account filter.'});
+      if (user.role !== 'admin' && filter !== undefined && filter !== user.name) return res.status(403).json({error:'Administrator access is required.'});
+      let cursor;
+      try { cursor = readRunCursor(req.query.cursor); }
+      catch { return res.status(400).json({error:'Invalid history cursor.'}); }
+      try { return res.status(200).json(await listRunHistory(user.role === 'admin' ? filter || null : user.name, cursor)); }
+      catch { return res.status(503).json({error: isSupabaseConfigured() ? 'Could not load annotation history.' : 'The annotation database is not connected.'}); }
+    }
     const limit = Math.min(100, Math.max(1, Number(req.query?.limit ?? 50)));
     const goldOnly = req.query?.goldOnly === 'true' || req.query?.goldOnly === '1';
     const runs = await listLibraryRuns({ limit, goldOnly });

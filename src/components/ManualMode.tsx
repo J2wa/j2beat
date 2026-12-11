@@ -6,7 +6,7 @@ import { OUTRO_LABEL, SECTION_GROUPS, SECTION_TYPES } from '../../shared/annotat
 import { TEMPO_BUCKETS } from '../../shared/goldenAnnotation';
 import { mergeSplitMarks, displayTimestamp, timestampSeconds } from '../../shared/manualSegments';
 import { splitResearch, researchAsMarkdown } from '../../shared/research';
-import { annotateAudio, suggestAudio, suggestGlobalAudio } from '../services/geminiService';
+import { annotateAudioRun, suggestAudio, suggestGlobalAudio } from '../services/geminiService';
 import { automaticallyHumanize } from '../services/humanizerService';
 import type { ModelId } from '../../shared/models';
 import { parseAnnotation } from '../utils/annotationForm';
@@ -41,7 +41,7 @@ type Props = {
   renderPlayer: (sectionStarts: number[], canMark: boolean) => ReactNode;
   onSeek: (time: number) => void;
   onPlaySection: (start: number, end: number) => void;
-  onComplete: (text: string) => void;
+  onComplete: (text: string, runId: string | null) => void;
   onBusy: (busy: boolean) => void;
 };
 
@@ -81,7 +81,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
   const [error, setError] = useState('');
   const [stored, setStored] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
-  const [draft, setDraft] = useState<{text: string; sheet: ManualSheet; track: File; useAudio: boolean}>();
+  const [draft, setDraft] = useState<{text: string; runId: string | null; sheet: ManualSheet; track: File; useAudio: boolean}>();
   const [suggestions, setSuggestions] = useState<{kind: 'splits' | 'instruments'; sections: MusicSuggestion[]}>();
   const [techniquesOpen, setTechniquesOpen] = useState(false);
   const [globalSuggestions, setGlobalSuggestions] = useState<{track: File; duration: number; model: ModelId; values: GlobalSuggestions}>();
@@ -248,24 +248,27 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
     try {
       const input = buildManualInput(sheet, duration);
       let text: string;
+      let runId: string | null;
       if (useAudio) {
         const guidance = 'Use the supplied section starts and labels. Verify audible observations against the recording. For Lyrical Evocation, use verified song research where needed. Mark other unresolved details [NEEDS INPUT: reason].\n\n' + input;
-        const annotation = await annotateAudio(file, true, true, guidance, duration, writingModel);
+        const annotation = await annotateAudioRun(file, true, true, guidance, duration, writingModel);
+        runId = annotation.runId;
         setStage('Finishing wording');
-        text = (await automaticallyHumanize(annotation, writingModel)).text;
+        text = (await automaticallyHumanize(annotation.text, writingModel)).text;
       } else {
         const response = await fetch('/api/manual', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({text: input, model: writingModel, songHint: file.name.slice(0, 500)}),
+          body: JSON.stringify({text: input, model: writingModel, songHint: file.name.slice(0, 500), audioDuration: duration}),
           signal: AbortSignal.timeout(125000),
         });
         const result = await response.json();
         if (!response.ok || typeof result.text !== 'string' || !result.text.trim()) throw Error(result.error || 'The write-up failed. Your notes are saved.');
         text = result.text;
+        runId = result.runId ?? null;
       }
       if (currentFile.current !== file) return;
-      setDraft({text: prepareManualDraft(text, sheet, useAudio), sheet, track: file, useAudio});
+      setDraft({text: prepareManualDraft(text, sheet, useAudio), sheet, track: file, useAudio, runId});
       setConfirmed(false);
       goTo(3);
     } catch (cause) {
@@ -696,7 +699,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
                   <div className="guide-actions">
                     <button type="button" className="aces-button aces-button--primary" disabled={!exportReady} onClick={() => void copyDraft()}>Copy the annotation</button>
                     <button type="button" className="aces-button" disabled={!exportReady} onClick={() => void downloadPDF()}>Download PDF</button>
-                    <button type="button" className="aces-button" disabled={!exportReady} onClick={() => onComplete(draft.text)}>Open in editor</button>
+                    <button type="button" className="aces-button" disabled={!exportReady} onClick={() => onComplete(draft.text, draft.runId)}>Open in editor</button>
                   </div>
                   {!exportReady && <p>Copy and PDF unlock when the missing items are resolved and you confirm your listening check.</p>}
                   {!exportReady && <button type="button" className="aces-button aces-button--text guide-draft-copy" onClick={() => void copyDraft(true)}>Copy an unfinished draft with the Missing notes</button>}
