@@ -36,6 +36,9 @@
     },
     "api/optimize.ts": {
       "maxDuration": 300
+    },
+    "api/exports.ts": {
+      "maxDuration": 300
     }
   },
   "rewrites": [
@@ -46,5 +49,10 @@
   ],
   "env": {
     "BLOB_STORE_ID": "store_PntqkokZ1AMhBkcC"
+  },
+  "git": {
+    "deploymentEnabled": {
+      "codex/selective-annotation-caching": false
+    }
   }
 }

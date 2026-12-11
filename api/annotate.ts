@@ -1,3 +1,4 @@
+import { annotationUpload } from '../server/exportIdentity.js';
 import { withAdminGeminiKey } from '../server/adminGeminiKeys.js';
 import { AnnotationDraftError, beginAnnotation, keepAnnotationDraft, releaseAnnotation } from '../server/annotationDraft.js';
 import { recordAnnotation } from '../server/recordAnnotation.js';
@@ -107,8 +108,9 @@ async function handler(req: any, res: any) {
     const revision = b.action === 'refine';
     const operation: CacheOperation = !revision ? 'new_audio' : revisionScope === 'matrix' ? 'matrix_revision'
       : revisionScope === 'sections' ? 'section_revision' : 'full_revision';
-    return withCacheUsage(account, operation, async context => {
-     const audioSha = b.audio ? hashAudio(b.audio.data) : undefined;
+    const audioSha = b.audio ? hashAudio(b.audio.data) : undefined;
+    const upload = !revision && audioSha ? { audioSha256: audioSha, originalFilename: b.songHint || undefined } : undefined;
+    return annotationUpload.run(upload, () => withCacheUsage(account, operation, async context => {
      if (revision) {
       context.force = b.forceFresh === true;
       context.assignment = b.assignmentScope;
@@ -160,7 +162,7 @@ async function handler(req: any, res: any) {
       await retainAudioCache(context,key);
       throw error;
      }
-    });
+    }));
    }));
    const draft = claim && await keepAnnotationDraft(claim, {
     text: payload.text, runId: 'runId' in payload ? payload.runId : null, trackName, duration: b.audioDuration,

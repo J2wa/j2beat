@@ -1,3 +1,4 @@
+import { BatchExportButton, BatchExportDialog, ExportManagement, type OpenOptions } from './components/BatchExport';
 import { RunHistory } from './components/RunHistory';
 import { AdminMusicCache, CacheInformation } from './components/MusicCachePanel';
 import type { CacheReport } from '../shared/musicCache';
@@ -245,6 +246,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   const [supabaseEnabled, setSupabaseEnabled] = useState(false);
   const [teamLibrary, setTeamLibrary] = useState<LibraryRunSummary[]>([]);
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'gold'>('all');
+  const [batchExport, setBatchExport] = useState<OpenOptions | null>(null);
   const statusRequest = useRef<AbortController | null>(null);
   const loadStatus = useCallback(() => {
     statusRequest.current?.abort();
@@ -1109,6 +1111,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     try {
       const finalized = await finalizeRun({
         runId, draftId, trackName,
+        originalFilename: backgroundDraft ? undefined : file?.name.slice(0, 500),
         audioDuration: trackDuration,
         initialText: backgroundDraft?.text || initialAiDraft || text,
         finalText: text,
@@ -2077,7 +2080,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       {view === 'workspace' && serviceReady === false && !activeMode?.requiresNeonKey && <p className="service-notice">Standard analysis is unavailable. Ask the project owner to check the studio analysis service.</p>}
       {error && (view !== 'workspace' || manualMode) && <div role="alert" className="error-notice">{error}</div>}
       {view === "guidelines" && <AnnotationGuidelines onOpenStudio={() => setView("workspace")} />}
-      {view === 'archive' && <SectionContainer className="document-view"><RunHistory admin={isAdmin} /><h2>Saved annotations</h2><p>Annotations are saved in this browser. Unannotated imports expire after 24 hours. Successful analysis removes the stored audio and keeps the annotation.</p>
+      {view === 'archive' && <SectionContainer className="document-view"><RunHistory admin={isAdmin} onExport={account => setBatchExport({ filters:account ? { accounts:[account] } : {} })} />{isAdmin && <ExportManagement refresh={batchExport === null} open={seed => setBatchExport(seed ?? {})} />}<h2>Saved annotations</h2><p>Annotations are saved in this browser. Unannotated imports expire after 24 hours. Successful analysis removes the stored audio and keeps the annotation.</p>
         <div className="library-search-bar" role="search">
           <Search size={16} className="text-dim" aria-hidden="true" />
           <input
@@ -2102,6 +2105,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                 <p className="field-hint">Shared finalized annotations synced with Supabase pgvector for continuous swarm retrieval.</p>
               </div>
               <div className="team-library-filters" role="group" aria-label="Filter team library">
+                <BatchExportButton onClick={() => setBatchExport({ filters:{ title:libraryQuery || undefined, goldOnly:libraryFilter === 'gold' } })} />
                 <Button variant={libraryFilter === 'all' ? 'primary' : 'secondary'} onClick={() => setLibraryFilter('all')}>All</Button>
                 <Button variant={libraryFilter === 'gold' ? 'primary' : 'secondary'} onClick={() => setLibraryFilter('gold')}>
                   <Award size={14} aria-hidden="true" /> Gold only
@@ -3059,6 +3063,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         </section>
       </main>
 
+      {batchExport && <BatchExportDialog admin={isAdmin} seed={batchExport} onClose={() => setBatchExport(null)} />}
       {finalizePrompt && <FinalizeAnnotationDialog
         trackName={pendingAnnotation?.trackName ?? currentTrackName}
         database={supabaseEnabled}

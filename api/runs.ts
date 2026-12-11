@@ -9,6 +9,7 @@ import { requireAdmin, requireSession, session } from '../server/auth.js';
 import { buildEmbeddingSummary, embedText } from '../server/embeddings.js';
 import { musicCacheAdmin, updateMusicCache } from '../server/musicCache.js';
 import {
+  canFinalizeRun,
   finalizeRun,
   getRunById,
   isSupabaseConfigured,
@@ -134,6 +135,13 @@ async function handler(req: any, res: any) {
   );
   const pending = matchesPending ? draft : null;
   const runId = pending ? pending.runId : requestedRunId;
+  try {
+    if (runId && !await canFinalizeRun(runId, account, currentUser?.role === 'admin')) {
+      return res.status(403).json({ error: 'This run is unavailable for finalization.' });
+    }
+  } catch {
+    return res.status(503).json({ error: 'Could not verify permission to finalize this run.' });
+  }
   let initialText = pending?.text ?? (typeof b.initialText === 'string' ? b.initialText : '');
   if (!initialText && runId) {
     const existing = await getRunById(runId, account);
@@ -166,6 +174,7 @@ async function handler(req: any, res: any) {
   try {
     const saved = await finalizeRun({
       runId,
+      originalFilename: typeof b.originalFilename === 'string' && b.originalFilename.length <= 500 ? b.originalFilename.trim() : undefined,
       standaloneId: pending && !runId ? pending.id : undefined,
       finalizedBy: currentUser?.name ?? null,
       trackName: typeof b.trackName === 'string' && b.trackName.trim() ? b.trackName.trim() : parsed.globalMetadata.songTitle || 'Untitled track',

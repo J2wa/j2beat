@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { RunHistoryPage } from '../../shared/runHistory';
+import { BatchExportButton } from './BatchExport';
 import { Button } from './BrandSystem';
 import { CacheInformation } from './MusicCachePanel';
 
 const money = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD', minimumFractionDigits:4, maximumFractionDigits:6});
 
-export function RunHistory({admin}: {admin: boolean}) {
+export function RunHistory({admin, onExport}: {admin: boolean; onExport: (account?: string) => void}) {
   const [query, setQuery] = useState('');
   const [account, setAccount] = useState('');
   const [pages, setPages] = useState<(string | null)[]>([null]);
@@ -36,6 +37,7 @@ export function RunHistory({admin}: {admin: boolean}) {
   return <section className="team-library-section" aria-label="Annotation run history">
     <div className="team-library-header"><div><h3>{admin ? 'Admin song database' : 'My annotation runs'}</h3>
       <p className="field-hint">Estimated model cost in USD for the original annotation. Excludes later edits and separate provider fees.</p></div>
+      <BatchExportButton onClick={() => onExport(account || undefined)} />
       {admin && <form className="flex flex-wrap items-end gap-2" onSubmit={e => {
         e.preventDefault(); setAccount(query.trim()); setPages([null]); setRetry(n => n + 1);
       }}><label>Account<input value={query} onChange={e => setQuery(e.target.value)} placeholder="Exact sign-in name" maxLength={80}/></label><Button type="submit">Filter</Button></form>}

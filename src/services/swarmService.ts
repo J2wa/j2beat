@@ -23,6 +23,7 @@ export async function finalizeRun(params: {
   runId?: string | null;
   draftId?: string | null;
   trackName: string;
+  originalFilename?: string;
   audioDuration: number;
   initialText?: string;
   finalText: string;
@@ -37,6 +38,7 @@ export async function finalizeRun(params: {
       runId: params.runId,
       draftId: params.draftId,
       trackName: params.trackName,
+      originalFilename: params.originalFilename,
       audioDuration: params.audioDuration,
       initialText: params.initialText,
       finalText: params.finalText,

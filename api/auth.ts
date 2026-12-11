@@ -8,6 +8,8 @@ import {
   sessionCookie,
 } from '../server/auth.js';
 
+import { exportPasswordVersion } from '../server/exportIdentity.js';
+
 // Best-effort per-instance throttle; shared passwords should be long and unique.
 const attempts = new Map<string, { count: number; until: number }>();
 
@@ -54,14 +56,17 @@ export default async function handler(req: any, res: any) {
   ) {
     return res.status(400).json({ error: 'Enter your name and password.' });
   }
-  const role = authenticatePassword(password);
+  const trimmedName = name.trim();
+  const sharedRole = authenticatePassword(password);
+  const exportVersion = sharedRole !== 'admin' ? exportPasswordVersion(trimmedName, password) : null;
+  const role = sharedRole === 'admin' ? sharedRole : exportPasswordVersion(trimmedName)
+    ? (exportVersion ? 'user' : null) : sharedRole;
   if (!role) {
     if (attempts.size < 10000) attempts.set(ip, { ...entry, count: entry.count + 1 });
     await new Promise(resolve => setTimeout(resolve, 600));
     return res.status(401).json({ error: 'Incorrect password.' });
   }
   attempts.delete(ip);
-  const trimmedName = name.trim();
-  res.setHeader('Set-Cookie', sessionCookie(trimmedName, req, role));
+  res.setHeader('Set-Cookie', sessionCookie(trimmedName, req, role, exportVersion ?? undefined));
   return res.status(200).json({ user: trimmedName, role });
 }

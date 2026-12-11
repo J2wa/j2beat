@@ -1,0 +1,46 @@
+.batch-export-dialog {
+  width: min(980px, calc(100vw - 28px));
+  max-height: calc(100dvh - 36px);
+  padding: 0;
+  margin: auto;
+  color: #eef2fa;
+  background: #101728;
+  border: 1px solid #33425e;
+  border-radius: 14px;
+  color-scheme: dark;
+  box-shadow: 0 24px 70px #0009;
+}
+.batch-export-dialog::backdrop { background: #080d19bf; }
+.batch-export-layout { padding: clamp(14px, 3vw, 26px); display: grid; gap: 16px; }
+.batch-export-header, .batch-export-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.batch-export-header h2 { margin: 0; font-size: 1.5rem; font-weight: 650; }
+.batch-export-form { display: grid; gap: 14px; min-width: 0; }
+.batch-export-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 157px), 1fr)); }
+.batch-export-grid label { min-width: 0; }
+.batch-export-dialog input:not([type=checkbox]), .batch-export-dialog select, .batch-export-dialog textarea {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  margin-top: 4px;
+  padding: 5px 8px;
+  background: #151f33;
+  border: 1px solid #3b4a68;
+  border-radius: 6px;
+}
+.batch-export-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 9px; }
+.batch-export-table { overflow: auto; max-height: 340px; border: 1px solid #303e58; border-radius: 8px; }
+.batch-export-table table { width: 100%; text-align: left; font-size: 0.85rem; }
+.batch-export-table th, .batch-export-table td { padding: 8px; }
+.batch-export-table th { position: sticky; top: 0; background: #1b2840; }
+.batch-export-table td { border-top: 1px solid #28354d; }
+.batch-export-table p { padding: 10px; }
+.batch-export-footer { flex-wrap: wrap; border-top: 1px solid #33425e; padding-top: 14px; }
+.batch-export-footer progress { display: block; width: min(280px, 100%); margin-top: 6px; }
+.batch-export-error { color: #ffc5ca; }
+.batch-export-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 0 0 12px; }
+.batch-export-metrics div { padding: 9px; border: 1px solid #33425e; border-radius: 8px; }
+.batch-export-metrics dd { margin: 4px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.batch-export-management details, .batch-export-dialog details { padding: 6px 0; }
+.batch-export-management summary, .batch-export-dialog summary { cursor: pointer; margin-bottom: 6px; }
+.batch-export-activity { padding: 8px 0; border-bottom: 1px solid #33425e; overflow-wrap: anywhere; }
+.batch-export-activity pre { white-space: pre-wrap; }
