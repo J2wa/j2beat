@@ -40,7 +40,8 @@ globalThis.expiryTestBlob = mockBlob;
 
 const source = (await readFile(new URL('../api/expire-imports.ts', import.meta.url), 'utf8'))
   .replace("import { del, list } from '@vercel/blob';", 'const { del, list } = globalThis.expiryTestBlob;')
-  .replace('../shared/importExpiry.js', new URL('../shared/importExpiry.ts', import.meta.url).href);
+  .replace('../shared/importExpiry.js', new URL('../shared/importExpiry.ts', import.meta.url).href)
+  .replace('../server/musicCache.js', new URL('../server/musicCache.ts', import.meta.url).href);
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText;
 const { default: cleanup } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
 
@@ -77,7 +78,8 @@ mockBlob.get = async () => ({
 const audioSource = (await readFile(new URL('../api/audio.ts', import.meta.url), 'utf8'))
   .replace("import { requireSession } from '../server/auth.js';", 'const requireSession = () => true;')
   .replace("import { get, del } from '@vercel/blob';", 'const { get, del } = globalThis.expiryTestBlob;')
-  .replace('../shared/importExpiry.js', new URL('../shared/importExpiry.ts', import.meta.url).href);
+  .replace('../shared/importExpiry.js', new URL('../shared/importExpiry.ts', import.meta.url).href)
+  .replace('../server/musicCache.js', new URL('../server/musicCache.ts', import.meta.url).href);
 const audioJs = ts.transpileModule(audioSource, { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText;
 const { default: serveAudio } = await import('data:text/javascript;base64,' + Buffer.from(audioJs).toString('base64'));
 const expired = await serveAudio({ method: 'GET', query: { path: path(1) } }, response());

@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import type { AnnotationSection, GlobalMetadata } from '../shared/annotationParser.js';
 import { GEMINI_EMBEDDING_MODEL } from '../shared/models.js';
 import { adminGeminiKeyContext, geminiApiKeys, paidGeminiApiKey } from './apiKeys.js';
+import { recordModelAttempt, recordModelUsage } from './runUsage.js';
 
 export function buildEmbeddingSummary(parsed: {
   sections: AnnotationSection[];
@@ -29,11 +30,14 @@ export type EmbedContentFn = (text: string, apiKey: string) => Promise<number[] 
 
 export async function defaultEmbedCall(text: string, apiKey: string): Promise<number[] | null> {
   const ai = new GoogleGenAI({ apiKey });
+  recordModelAttempt();
   const response = await ai.models.embedContent({
     model: GEMINI_EMBEDDING_MODEL,
     contents: text.slice(0, 8000),
     config: { outputDimensionality: 768, httpOptions: { timeout: 10000 } },
   });
+  // The present embed response does not report billed token usage.
+  recordModelUsage(GEMINI_EMBEDDING_MODEL);
   const values = response.embeddings?.[0]?.values;
   if (!Array.isArray(values) || !values.length) return null;
   return values;

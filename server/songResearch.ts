@@ -1,4 +1,5 @@
-import { recordModelUsage } from './runUsage.js';
+import { recordModelAttempt, recordModelUsage } from './runUsage.js';
+import { componentKey, groundedReuseAllowed, markReuse, musicCacheContext, providerIdentity, readCache, verifiedResearch, writeCache } from './musicCache.js';
 import { geminiKeysForModel } from './apiKeys.js';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { DEFAULT_MODEL, GEMINI_NEON_MODEL, NEMOTRON_MODEL } from '../shared/models.js';
@@ -81,6 +82,28 @@ export interface ResearchSongWithUsage {
 }
 
 export async function researchSongWithUsage(
+  request: any, evidence: unknown, deadline: number, generate?: (request: any) => Promise<any>,
+): Promise<ResearchSongWithUsage> {
+  const context = musicCacheContext.getStore();
+  if (!groundedReuseAllowed() || !context?.settings?.enabled || !context.audio || context.force || generate) {
+    if (context) context.regenerated.add('Song research');
+    return fetchSongResearch(request, evidence, deadline, generate);
+  }
+  const key = componentKey(context, 'research', [context.audio, context.researchHint ?? '', request.model, providerIdentity()]);
+  const cached = context.allowAudioReuse ? await readCache(context, 'research', key) : null;
+  if (cached && verifiedResearch(cached.payload)) {
+    await markReuse(context, 'research', key, cached, 'Verified research');
+    return {report:{...cached.payload,fromCache:true},usage:{inputTokens:0,cachedInputTokens:0,outputTokens:0},modelUsed:request.model};
+  }
+  context.regenerated.add('Song research');
+  const result = await fetchSongResearch(request, evidence, deadline);
+  if (verifiedResearch(result.report)) {
+    await writeCache(context, 'research', key, context.settings.research_days, {payload:result.report});
+  }
+  return result;
+}
+
+async function fetchSongResearch(
   request: any,
   evidence: unknown,
   deadline: number,
@@ -111,6 +134,7 @@ export async function researchSongWithUsage(
     // Reserve time for the fallback within the caller’s search budget.
     const timeout = Math.max(1, Math.min(35000, Math.floor(remaining / (models.length - index))));
     try {
+      recordModelAttempt({search:true});
       const response = await run({
         model,
         contents: [{ parts: [{ text: JSON.stringify({ songClues: clues, listeningNotes: evidence ?? null }) }] }],
@@ -132,7 +156,7 @@ export async function researchSongWithUsage(
         : zeroUsage;
       recordModelUsage(model, meta ? usage : undefined);
       const attempt = { report: result, usage, modelUsed: model };
-      if (result.status === 'grounded') return attempt;
+      if (result.status === 'grounded') return {...attempt, report:{...result, researchedAt:new Date().toISOString()}};
       if (result.status === 'unverified' && (result.queries.length || result.sources.length || result.searchEntryPoint)) {
         if (verdict(response.text ?? '') === 'NO_RELIABLE_MATCH') return attempt;
         best ??= attempt;

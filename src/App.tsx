@@ -1,4 +1,6 @@
 import { RunHistory } from './components/RunHistory';
+import { AdminMusicCache, CacheInformation } from './components/MusicCachePanel';
+import type { CacheReport } from '../shared/musicCache';
 import { vocalInstrumentTags } from '../shared/vocalParts';
 import { AdminPaidModelControl } from './components/AdminPaidModelControl';
 import { AdminGeminiKeyControl } from './components/AdminGeminiKeyControl';
@@ -56,7 +58,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { annotateAudioSwarm, AnnotationGenerationError, refineAnnotation } from "./services/geminiService";
+import { annotateAudioSwarm, AnnotationGenerationError, reviseMusic } from "./services/geminiService";
 import { ANNOTATION_PENDING, type PendingAnnotation } from '../shared/annotationDraft';
 import {
   fetchPendingAnnotation,
@@ -71,7 +73,7 @@ import { sliceAudioBufferToWavBase64 } from "./utils/audioSlice";
 
 
 import { Button, Input, Header, SectionContainer } from "./components/BrandSystem";
-import { automaticallyHumanize } from "./services/humanizerService";
+import { automaticallyHumanize, requestMusicWording } from "./services/humanizerService";
 import { musicProseFields } from "../shared/musicHumanizer";
 import { DescriptionRevision } from "./components/DescriptionRevision";
 import { MusicHumanizer } from "./components/MusicHumanizer";
@@ -179,7 +181,7 @@ const AnnotationMarkdown = memo(({ text }: { text: string }) => (
 
 function ResearchContext({ research }: { research?: ResearchReport }) {
   if (!research) return <aside className="research-panel"><h3>Google Search context</h3><p className="small muted">This saved annotation has no research record. Analyze the track again to add sources.</p></aside>;
-  const status = research.status === 'grounded' ? 'Sources found' : research.status === 'unverified' ? 'Needs verification' : 'Search unavailable';
+  const status = research.status === 'grounded' ? (research.fromCache ? 'Verified sources reused' : 'Sources found') : research.status === 'unverified' ? 'Needs verification' : 'Search unavailable';
   return <aside className="research-panel" aria-label="Google Search research">
     <div className="section-heading"><div><span className="section-eyebrow">Supporting evidence</span><h3>Google Search context</h3></div><span className={`research-status research-status--${research.status}`}>{status}</span></div>
     <p className="research-message">{research.message}</p>
@@ -320,6 +322,9 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   const [revisionHistory, setRevisionHistory] = useState<RevisionSnapshot[]>([]);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [swarmMeta, setSwarmMeta] = useState<SwarmRunMeta | null>(null);
+  const [cacheReport, setCacheReport] = useState<CacheReport | null>(null);
+  const [forceFresh, setForceFresh] = useState(false);
+  const [assignmentScope, setAssignmentScope] = useState('');
   const [resultTab, setResultTab] = useState<ResultTab>('timeline');
   const [quickTagsIdx, setQuickTagsIdx] = useState<number | null>(null);
   const [copiedFull, setCopiedFull] = useState(false);
@@ -680,6 +685,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       setInitialAiDraft(null);
       setRevisionHistory([]);
       setSwarmMeta(null);
+      setCacheReport(null);
       setResultTab('timeline');
       setQuickTagsIdx(null);
       setFinalizedResult(null);
@@ -792,7 +798,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     try {
       setHumanizationNotice("");
       const swarmRes = await annotateAudioSwarm(file, {
-        isSimplified,
+        isSimplified, isHighAccuracy, forceFresh, assignmentScope:assignmentScope.trim(),
         creativeGuidance: compiledGuidance,
         audioDuration: duration,
         swarmMode: activeMode.id,
@@ -812,6 +818,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       setInitialAiDraft(annotation);
       setRevisionHistory([{ id: `rev-${Date.now()}-init`, label: 'Initial AI Draft', timestamp: Date.now(), text: annotation }]);
       setSwarmMeta(swarmRes.swarmMeta ?? null);
+      setCacheReport(swarmRes.cache ?? null);
       if (swarmRes.swarmMeta) {
         const cost = swarmRes.swarmMeta.estimatedCostUsd.toFixed(3);
         const completion = swarmRes.swarmMeta.humanizedAutomatically ? 'finished with polished wording' : 'completed';
@@ -841,6 +848,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         setInitialAiDraft(receivedDraft);
         setCurrentRunId(null);
         setSwarmMeta(null);
+        setCacheReport(null);
         setRevisionHistory([{ id: `rev-${Date.now()}-draft`, label: 'Recovered AI Draft', timestamp: Date.now(), text: receivedDraft }]);
         saveAnnotation(receivedDraft, file, duration, currentArchiveId.current, null);
         setHumanizationNotice('Draft recovered. Tag review did not finish.');
@@ -904,6 +912,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     currentArchiveId.current = item.id;
     setCurrentRunId(null);
     setSwarmMeta(null);
+    setCacheReport(null);
     setResultTab('timeline');
     setQuickTagsIdx(null);
     setFinalizedResult(null);
@@ -953,7 +962,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   const handleRefine = useCallback(async (scope?: RevisionScope) => {
     const scoped = scope ? SCOPED_REVISIONS[scope] : undefined;
     const instruction = scoped?.instruction ?? userFeedback.trim();
-    if (!file || !result || !instruction || isProcessing || isRefining || isHumanizing || isSurgicalBusy || importing || isFinalizing) return;
+    if ((!file && !(scope && currentRunId)) || !result || !instruction || isProcessing || isRefining || isHumanizing || isSurgicalBusy || importing || isFinalizing) return;
     if (credits < REFINE_COST) {
       setError("Insufficient credits. You need 5 credits for refinement.");
       return;
@@ -965,24 +974,20 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     setError(null);
     try {
       setHumanizationNotice("");
-      const draft = await refineAnnotation(
-        file,
-        result,
-        instruction,
-        isSimplified,
-        isHighAccuracy,
-        creativeGuidance,
-        duration,
-        writingModel,
-        scope === 'sections',
-      );
+      const revision = await reviseMusic(file, {
+        previousResult: result, feedback:instruction, isSimplified, isHighAccuracy, creativeGuidance,
+        audioDuration:duration, model:writingModel, revisionScope:scope, runId:currentRunId,
+        forceFresh, assignmentScope:assignmentScope.trim(),
+      });
+      setCacheReport(revision.cache ?? null);
+      const draft = revision.text;
       let refinedAnnotation: string;
       if (scope) {
-        refinedAnnotation = applyScopedRevision(beforeText, draft, scope);
+        refinedAnnotation = revision.scoped ? draft : applyScopedRevision(beforeText, draft, scope);
       } else {
         saveAnnotation(draft, file, duration); // Keep a completed draft if the page closes during the wording pass.
         setAnalysisStage("Humanizing wording");
-        const polished = await automaticallyHumanize(draft, writingModel);
+        const polished = await automaticallyHumanize(draft, writingModel, request=>requestMusicWording({...request,forceFresh,assignmentScope:assignmentScope.trim()}));
         refinedAnnotation = polished.text;
         setHumanizationNotice(polished.notice);
       }
@@ -1006,7 +1011,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     }
   }, [REFINE_COST, commitAnnotationChange, creativeGuidance, credits, currentRunId, duration, file, importing,
       isFinalizing, isHighAccuracy, isHumanizing, isProcessing, isRefining, isSimplified, isSurgicalBusy,
-      result, saveAnnotation, userFeedback, writingModel]);
+      result, saveAnnotation, userFeedback, writingModel, forceFresh, assignmentScope]);
 
   const handleSurgicalRefine = async (idx: number) => {
     if (!result || !surgicalFeedback.trim() || isSurgicalBusy || isProcessing || isRefining || isHumanizing) return;
@@ -1032,7 +1037,9 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         audioClip: clip,
         feedback: surgicalFeedback,
         model: writingModel,
+        forceFresh, assignmentScope:assignmentScope.trim(),
       });
+      setCacheReport(res.cache ?? null);
       commitAnnotationChange(res.text, `Clip Refine (Seg ${idx + 1})`);
       setHumanizationNotice(`Updated Segment ${idx + 1} (${res.modelUsed}, ~$${res.estimatedCostUsd.toFixed(4)}). Other segments left intact.`);
       setSurgicalIndex(null);
@@ -1071,6 +1078,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     setFinalizedResult(null);
     setFinalizedText(null);
     setSwarmMeta(null);
+    setCacheReport(null);
     setIsEditing(false);
     setResultTab('timeline');
     setResult(text);
@@ -1160,6 +1168,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     setRevisionHistory([]);
     setCommandPaletteOpen(false);
     setSwarmMeta(null);
+    setCacheReport(null);
     setResultTab('timeline');
     setQuickTagsIdx(null);
     setFinalizedResult(null);
@@ -1558,7 +1567,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
           Global Musical Matrix
         </h2>
         <div className="section-actions">
-          <Button type="button" disabled={revisionBusy || !file} title={`Uses ${REFINE_COST} credits`} onClick={() => void handleRefine('matrix')}>
+          <Button type="button" disabled={revisionBusy || (!file && !currentRunId)} title={`Uses ${REFINE_COST} credits`} onClick={() => void handleRefine('matrix')}>
             {SCOPED_REVISIONS.matrix.label}
           </Button>
           <CopyBadge onCopyError={setError} text={JSON.stringify(globalMetadata, null, 2)} label="Copy JSON" />
@@ -1690,7 +1699,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                     <div className="text-xs text-primary font-medium leading-relaxed markdown-body mt-1">
                       <AnnotationMarkdown text={item.desc} />
                     </div>
-                    <DescriptionRevision source={result} fieldId={proseFields.find(field=>field.label===item.category)?.id} label={item.category} model={writingModel} disabled={revisionBusy} onBusy={setIsHumanizing} onApply={applyWordingResult} />
+                    <DescriptionRevision runId={currentRunId} forceFresh={forceFresh} assignmentScope={assignmentScope.trim()} onCache={setCacheReport} source={result} fieldId={proseFields.find(field=>field.label===item.category)?.id} label={item.category} model={writingModel} disabled={revisionBusy} onBusy={setIsHumanizing} onApply={applyWordingResult} />
                   </div>
                 ) : (
                   <div className="space-y-1.5 mt-3 border-t border-white/[0.03] pt-3">
@@ -1707,7 +1716,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         )}
       </div>
     </div>
-  ) : null, [result, isEditing, globalMetadata, proseFields, writingModel, revisionBusy, applyWordingResult, file, handleRefine, REFINE_COST]);
+  ) : null, [result, isEditing, globalMetadata, proseFields, writingModel, revisionBusy, applyWordingResult, file, currentRunId, handleRefine, REFINE_COST, forceFresh, assignmentScope]);
 
   const timelineView = useMemo(() => result && !isEditing && (
     sections.length > 0 && (
@@ -1717,7 +1726,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
             Timeline Segmentation
           </h2>
           <div className="section-actions">
-            <Button type="button" disabled={revisionBusy || !file} title={`Uses ${REFINE_COST} credits`} onClick={() => void handleRefine('sections')}>
+            <Button type="button" disabled={revisionBusy || (!file && !currentRunId)} title={`Uses ${REFINE_COST} credits`} onClick={() => void handleRefine('sections')}>
               {SCOPED_REVISIONS.sections.label}
             </Button>
             <CopyBadge onCopyError={setError}
@@ -1859,7 +1868,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                 <p className="text-xs text-primary leading-relaxed font-medium">
                   {section.description}
                 </p>
-                <DescriptionRevision source={result} fieldId={proseFields.find(field=>field.label===`Section ${idx+1}: Narrative Description` || field.label===`Section ${idx+1}: Description`)?.id} label={`Segment ${idx+1} at ${section.startTime}`} model={writingModel} disabled={revisionBusy} onBusy={setIsHumanizing} onApply={applyWordingResult} />
+                <DescriptionRevision runId={currentRunId} forceFresh={forceFresh} assignmentScope={assignmentScope.trim()} onCache={setCacheReport} source={result} fieldId={proseFields.find(field=>field.label===`Section ${idx+1}: Narrative Description` || field.label===`Section ${idx+1}: Description`)?.id} label={`Segment ${idx+1} at ${section.startTime}`} model={writingModel} disabled={revisionBusy} onBusy={setIsHumanizing} onApply={applyWordingResult} />
                 {surgicalIndex === idx && (
                   <div
                     className="surgical-refine-box"
@@ -2019,7 +2028,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       </div>
     )
   ), [result, isEditing, sections, duration, activeSegment?.index, playingSegmentIndex, quickTagsIdx, isPlaying, audioUrl,
-      seekAndPlaySegment, proseFields, writingModel, revisionBusy, applyWordingResult,
+      seekAndPlaySegment, proseFields, writingModel, revisionBusy, applyWordingResult, forceFresh, assignmentScope,
       swarmMeta, surgicalIndex, surgicalFeedback, isSurgicalBusy, file, globalMetadata,
       research, audioQaIncomplete, commitAnnotationChange, handleToggleSegmentInstrument, handleInsertTechniqueNote, launchClipRefineForSegment, currentTime, handleRefine, REFINE_COST]);
 
@@ -2138,6 +2147,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                         setRevisionHistory([{ id: `rev-${Date.now()}-lib`, label: 'Loaded from Library', timestamp: Date.now(), text: run.finalOutput }]);
                         setResult(run.finalOutput);
                         setSwarmMeta(null);
+                        setCacheReport(null);
                         setResultTab('timeline');
                         setQuickTagsIdx(null);
                         setFinalizedResult(null);
@@ -2191,7 +2201,21 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       {view === 'workspace' && isAdmin && <AdminPaidModelControl status={paidModelStatus} onChange={setPaidModelStatus}
         disabled={revisionBusy} />}
       {view === 'workspace' && isAdmin && <AdminGeminiKeyControl disabled={revisionBusy} onSelectionChange={loadStatus} />}
+      {view === 'workspace' && isAdmin && <AdminMusicCache />}
       {view === 'workspace' && isAdmin && <SwarmEvolutionPanel disabled={revisionBusy} />}
+      {view === 'workspace' && (
+        <details className="analysis-options">
+          <summary>Cache options</summary>
+          <fieldset className="settings-options" disabled={revisionBusy}>
+            <label className="toggle-row"><span>Force fresh analysis and revisions</span><input type="checkbox" checked={forceFresh} onChange={event=>setForceFresh(event.target.checked)}/></label>
+            <label className="admin-key-field">Assignment identifier (optional)
+              <input value={assignmentScope} maxLength={120} onChange={event=>setAssignmentScope(event.target.value)}/>
+            </label>
+            <p className="field-hint">Use a separate identifier or force fresh processing for independent evaluations.</p>
+          </fieldset>
+        </details>
+      )}
+      {view === 'workspace' && cacheReport && <CacheInformation report={cacheReport} />}
       {view === 'workspace' && pendingAnnotation && !pendingIsOpen && (
         <div className="service-notice">
           <p><strong>{pendingAnnotation.trackName}</strong> is waiting to be finalized.</p>
@@ -2206,6 +2230,8 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       >
       <ManualMode
         modePicker={modePicker}
+        cacheOptions={{forceFresh,assignmentScope:assignmentScope.trim()}}
+        onCache={setCacheReport}
         needsFinalization={needsFinalization}
         beforeGenerate={allowGeneration}
         onGenerationBlocked={handleGenerationBlocked}
@@ -2235,6 +2261,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
           setCurrentRunId(runId);
           setInitialAiDraft(text);
           setSwarmMeta(null);
+          setCacheReport(null);
           setResult(text);
           setFinalizedResult(null);
           setFinalizedText(null);
@@ -2676,7 +2703,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                                     placeholder={cat.descPlaceholder}
                                     className="w-full bg-bg-card border border-border-dim rounded px-4 py-2.5 text-xs text-primary placeholder:text-primary focus:outline-none focus:border-accent/40 focus:bg-bg-card min-h-[110px] resize-y transition-all leading-relaxed"
                                   />
-                                  <DescriptionRevision source={`${cat.label}: ${(globalMetadata as any)[cat.descKey] || ""}`} fieldId="f0" label={cat.label} model={writingModel} disabled={isHumanizing || isProcessing || isRefining || importing} onBusy={setIsHumanizing} onApply={text=>{const field=musicProseFields(text)[0];if(field)setGlobalMetadata(previous=>({...previous,[cat.descKey]:field.text}));}} />
+                                  <DescriptionRevision runId={currentRunId} forceFresh={forceFresh} assignmentScope={assignmentScope.trim()} onCache={setCacheReport} source={`${cat.label}: ${(globalMetadata as any)[cat.descKey] || ""}`} fieldId="f0" label={cat.label} model={writingModel} disabled={isHumanizing || isProcessing || isRefining || importing} onBusy={setIsHumanizing} onApply={text=>{const field=musicProseFields(text)[0];if(field)setGlobalMetadata(previous=>({...previous,[cat.descKey]:field.text}));}} />
                                 </div>
                               </div>
                               <details className="field-guidance">
@@ -2978,7 +3005,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                             </div>
                             <p className="field-hint">Describe what should change. The model will review the audio and update its draft.</p>
                           </section>
-                          <MusicHumanizer text={result} model={writingModel} disabled={isProcessing || isRefining || isHumanizing || importing || isEditing} onBusy={setIsHumanizing} onApply={applyWordingResult} />
+                          <MusicHumanizer forceFresh={forceFresh} assignmentScope={assignmentScope.trim()} onCache={setCacheReport} text={result} model={writingModel} disabled={isProcessing || isRefining || isHumanizing || importing || isEditing} onBusy={setIsHumanizing} onApply={applyWordingResult} />
                         </div>
                       )}
 

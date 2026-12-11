@@ -3,9 +3,11 @@ import {Button} from './BrandSystem';
 import {musicProseFields} from '../../shared/musicHumanizer';
 import {requestMusicWording} from '../services/humanizerService';
 import type {ModelId} from '../../shared/models';
+import type { CacheReport } from '../../shared/musicCache';
 
-type Props={source:string;fieldId?:string;label:string;model:ModelId;disabled:boolean;onBusy:(busy:boolean)=>void;onApply:(source:string)=>void};
-export function DescriptionRevision({source,fieldId,label,model,disabled,onBusy,onApply}:Props) {
+type Props={source:string;fieldId?:string;label:string;model:ModelId;disabled:boolean;onBusy:(busy:boolean)=>void;onApply:(source:string)=>void;
+  runId?:string|null;forceFresh?:boolean;assignmentScope?:string;onCache?:(report:CacheReport|null)=>void};
+export function DescriptionRevision({source,fieldId,label,model,disabled,onBusy,onApply,runId,forceFresh,assignmentScope,onCache}:Props) {
   const [open,setOpen]=useState(false), [busy,setBusy]=useState(false);
   const [instruction,setInstruction]=useState(''), [message,setMessage]=useState('');
   const [preview,setPreview]=useState<{base:string;draft:string;before:string;after:string}|null>(null);
@@ -23,7 +25,7 @@ export function DescriptionRevision({source,fieldId,label,model,disabled,onBusy,
     const timer=setTimeout(()=>controller.abort(),125000);
     setBusy(true);onBusy(true);setPreview(null);setMessage('');
     try {
-      const draft=await requestMusicWording({text:base,fieldId:id,instruction:instruction.trim(),model,signal:controller.signal});
+      const draft=await requestMusicWording({text:base,fieldId:id,instruction:instruction.trim(),model,signal:controller.signal,runId,forceFresh,assignmentScope,onCache});
       if(latest.current!==base){setMessage('This description changed. Generate a new revision.');return;}
       const after=musicProseFields(draft).find(field=>field.id===id)?.text;
       if(!after)throw new Error('The revised description was missing. Your original is unchanged.');

@@ -1,3 +1,5 @@
+import type { CacheReport } from './musicCache.js';
+
 export interface RunHistoryRow {
   id: string;
   createdAt: string;
@@ -8,6 +10,7 @@ export interface RunHistoryRow {
   finalized: boolean;
   estimatedCostUsd: number | null;
   partialCost: boolean;
+  cache?: CacheReport;
 }
 
 export interface RunHistoryPage {

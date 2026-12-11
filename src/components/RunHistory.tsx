@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { RunHistoryPage } from '../../shared/runHistory';
 import { Button } from './BrandSystem';
+import { CacheInformation } from './MusicCachePanel';
 
 const money = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD', minimumFractionDigits:4, maximumFractionDigits:6});
 
@@ -48,7 +49,7 @@ export function RunHistory({admin}: {admin: boolean}) {
         <td className="p-2">{row.trackName}</td><td className="p-2">{row.account || (row.finalizedBy ? 'Creator not recorded' : 'Not recorded')}
           {row.finalizedBy && row.finalizedBy !== row.account && <small className="block">Finalized by {row.finalizedBy}</small>}</td>
         <td className="p-2">{new Date(row.createdAt).toLocaleString()}</td><td className="p-2">{row.mode?.toUpperCase() || '—'}</td>
-        <td className="p-2">{row.finalized ? 'Finalized' : 'Draft'}</td>
+        <td className="p-2">{row.finalized ? 'Finalized' : 'Draft'}{row.cache && <CacheInformation report={row.cache} />}</td>
         <td className="p-2 tabular-nums">{row.estimatedCostUsd == null ? 'Not recorded' : money.format(row.estimatedCostUsd)}{row.partialCost && row.estimatedCostUsd != null && ' (partial)'}</td>
       </tr>)}</tbody></table></div>}
     {(pages.length > 1 || data?.next) && <div className="archive-actions">

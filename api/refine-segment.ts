@@ -4,6 +4,7 @@ import { geminiApiKeys, geminiKeyContext, requestPaidGeminiKey } from '../server
 import { requireSession, session } from '../server/auth.js';
 import { AnalysisError } from '../server/providers.js';
 import { refineSingleSegment } from '../server/swarm/refineSegment.js';
+import { buildCacheReport, cacheRevision, hashAudio, RevisionInProgress, withCacheUsage } from '../server/musicCache.js';
 
 export const config = { maxDuration: 120 };
 
@@ -50,7 +51,14 @@ async function handler(req: any, res: any) {
 
   try {
     const result = await geminiKeyContext.run(paidKey, () =>
-      refineSingleSegment({
+      withCacheUsage(currentSession!.name,'clip_revision',async context => {
+      context.force = b.forceFresh === true;
+      context.assignment = typeof b.assignmentScope === 'string' ? b.assignmentScope.slice(0,120) : undefined;
+      context.audio = hashAudio(b.audioClip.data);
+      const revised = await cacheRevision(context,[b.fullAnnotation,b.segmentIndex,b.feedback,
+        b.totalDuration,b.audioClip.type,b.audioClip.clipStartSec,b.audioClip.clipEndSec,requestedModel],async () => {
+        context.regenerated.add('Selected segment');
+        return refineSingleSegment({
         runId: typeof b.runId === 'string' ? b.runId : null,
         fullAnnotation: b.fullAnnotation,
         segmentIndex: b.segmentIndex,
@@ -64,10 +72,14 @@ async function handler(req: any, res: any) {
         feedback: b.feedback,
         requestedModel,
         createdBy: currentSession?.name ?? null,
+        });
+      }, value=>Boolean(value.text?.trim() && value.updatedSection));
+      return {...revised,estimatedCostUsd:context.reused.has('Identical revision') ? 0 : revised.estimatedCostUsd,cache:buildCacheReport(context)};
       }),
     );
     return res.status(200).json(result);
   } catch (error) {
+    if (error instanceof RevisionInProgress) return res.status(409).json({ error:error.message });
     if (error instanceof AnalysisError) return res.status(error.status).json({ error: error.message });
     return res.status(502).json({ error: error instanceof Error ? error.message : 'Surgical segment refinement failed.' });
   }

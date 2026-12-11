@@ -1,5 +1,6 @@
 import type { AnnotationDiff } from '../../shared/annotationDiff';
 import type { PendingAnnotation } from '../../shared/annotationDraft';
+import type { CacheReport } from '../../shared/musicCache';
 import type { AnnotationLintReport } from '../../shared/annotationLint';
 import type { AnnotationSection } from '../../shared/annotationParser';
 import type { ModelId } from '../../shared/models';
@@ -118,12 +119,15 @@ export async function refineSegmentAudio(params: {
   audioClip: { data: string; type: string; clipStartSec: number; clipEndSec: number };
   feedback: string;
   model: ModelId;
+  forceFresh?: boolean;
+  assignmentScope?: string;
 }): Promise<{
   text: string;
   updatedSection: AnnotationSection;
   lintReport: AnnotationLintReport;
   estimatedCostUsd: number;
   modelUsed: string;
+  cache?: CacheReport;
 }> {
   const response = await fetch('/api/refine-segment', {
     method: 'POST',

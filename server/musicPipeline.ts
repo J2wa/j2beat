@@ -3,6 +3,7 @@ import { segmentWritingHints } from '../shared/naturalMusicWriting.js';
 import { reportProgress } from './progress.js';
 import { AnalysisError, GeminiAudioFiles, generateWithFallback } from './providers.js';
 import { researchSong, researchInstruction, unavailableResearch } from './songResearch.js';
+import { musicCacheContext } from './musicCache.js';
 import { attachResearch, type ResearchReport } from '../shared/research.js';
 import { SECTION_NAMING_RULES } from '../shared/annotationSections.js';
 import { GOLDEN_NARRATIVE_RULES, GOLDEN_GLOBAL_RULES, VOCAL_PARTS_RULE, LYRICAL_LISTENING_RULE, LYRICS_UNAVAILABLE } from '../shared/goldenAnnotation.js';
@@ -133,7 +134,14 @@ async function runMusicAnnotation(request: any, duration: number, generate: type
   const draftDeadline = neon ? deadline : deadline - 50000;
   const neonPreparationDeadline = deadline - 110000;
   let evidence: ReturnType<typeof cleanEvidence> | undefined;
-  if (!fixedStarts?.length) {
+  const cache = musicCacheContext.getStore();
+  if (!fixedStarts?.length && cache?.evidenceKey && cache.evidence?.pipeline === 'legacy') {
+    evidence = cache.evidence.observations as ReturnType<typeof cleanEvidence>;
+    cache.reused.add('Listening evidence');
+    reportProgress('Reusing previous listening evidence');
+  }
+  if (!fixedStarts?.length && !evidence) {
+    cache?.regenerated.add('Listening evidence');
     try {
       reportProgress('Analyzing audio');
       const listeningRequest = {
@@ -160,6 +168,9 @@ async function runMusicAnnotation(request: any, duration: number, generate: type
       // Incomplete notes must never become the sole evidence.
       evidence = undefined;
     }
+  }
+  if (evidence && cache?.evidenceKey && !cache.reused.has('Listening evidence')) {
+    cache.evidence = {pipeline:'legacy',observations:evidence};
   }
   const researchDeadline = neon ? Math.min(neonPreparationDeadline, Date.now() + 22000) : draftDeadline;
   let songResearch: ResearchReport = unavailableResearch();

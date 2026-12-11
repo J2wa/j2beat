@@ -3,9 +3,11 @@ import {useEffect, useRef, useState} from 'react';
 import {Button} from './BrandSystem';
 import {musicProseFields} from '../../shared/musicHumanizer';
 import type {ModelId} from '../../shared/models';
+import type { CacheReport } from '../../shared/musicCache';
 
-type Props = {text: string; model: ModelId; disabled: boolean; onBusy: (busy:boolean)=>void; onApply: (text:string)=>void};
-export function MusicHumanizer({text,model,disabled,onBusy,onApply}: Props) {
+type Props = {text: string; model: ModelId; disabled: boolean; onBusy: (busy:boolean)=>void; onApply: (text:string)=>void;
+  forceFresh?:boolean;assignmentScope?:string;onCache?:(report:CacheReport|null)=>void};
+export function MusicHumanizer({text,model,disabled,onBusy,onApply,forceFresh,assignmentScope,onCache}: Props) {
   const [busy,setBusy] = useState(false);
   const [preview,setPreview] = useState<{base:string;draft:string}|null>(null);
   const [undo,setUndo] = useState<{original:string;applied:string}|null>(null);
@@ -21,7 +23,7 @@ export function MusicHumanizer({text,model,disabled,onBusy,onApply}: Props) {
     const abort = new AbortController(); controller.current = abort;
     const timer = setTimeout(() => abort.abort(), 125000);
     try {
-      const revised = await requestMusicWording({text:base,model,signal:abort.signal});
+      const revised = await requestMusicWording({text:base,model,signal:abort.signal,forceFresh,assignmentScope,onCache});
       if (latest.current !== base) {setMessage('The annotation changed. Run the humanizer again.'); return;}
       if (revised === base) setMessage('No wording changes suggested.');
       else setPreview({base,draft:revised});
