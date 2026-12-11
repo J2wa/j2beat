@@ -7,6 +7,7 @@ import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
 import { paidGeminiApiKey } from '../server/apiKeys.js';
 import { requireAdmin, requireSession, session } from '../server/auth.js';
 import { buildEmbeddingSummary, embedText } from '../server/embeddings.js';
+import { musicCacheAdmin, updateMusicCache } from '../server/musicCache.js';
 import {
   finalizeRun,
   getRunById,
@@ -26,6 +27,19 @@ function splitCleanTags(value?: string): string[] {
 async function handler(req: any, res: any) {
   if (!requireSession(req, res)) return;
   res.setHeader('Cache-Control', 'no-store');
+
+  if (req.query?.view === 'cache') {
+    if (!requireAdmin(req,res)) return;
+    if (req.method !== 'GET' && req.method !== 'PATCH') return res.status(405).json({error:'Use GET or PATCH for cache settings.'});
+    try {
+      if (req.method === 'PATCH' && !await updateMusicCache(req.body ?? {})) {
+        return res.status(400).json({error:'Could not apply the requested cache change.'});
+      }
+      const admin = await musicCacheAdmin();
+      if (admin) return res.status(200).json(admin);
+    } catch { /* Cache administration is unavailable while storage is offline. */ }
+    return res.status(503).json({error:'Cache administration is unavailable. Check the database migration and connection.'});
+  }
 
   if (req.method === 'GET') {
     if (req.query?.view === 'pending') {
@@ -122,7 +136,7 @@ async function handler(req: any, res: any) {
   const runId = pending ? pending.runId : requestedRunId;
   let initialText = pending?.text ?? (typeof b.initialText === 'string' ? b.initialText : '');
   if (!initialText && runId) {
-    const existing = await getRunById(runId);
+    const existing = await getRunById(runId, account);
     initialText = existing?.initial_ai_output ?? b.finalText;
   }
   if (!initialText) initialText = b.finalText;

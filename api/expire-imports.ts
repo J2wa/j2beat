@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { del, list } from '@vercel/blob';
 import { DIRECT_UPLOAD_AUDIO_PATH, DIRECT_UPLOAD_LIFETIME_MS, IMPORTED_AUDIO_PATH, IMPORT_LIFETIME_MS } from '../shared/importExpiry.js';
+import { cleanMusicCache } from '../server/musicCache.js';
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Cache-Control', 'no-store');
@@ -15,6 +16,8 @@ export default async function handler(req: any, res: any) {
   }
 
   const now = Date.now();
+  // Runs alongside the existing scheduled import sweep.
+  const cacheCleanup = cleanMusicCache().catch(() => null);
   let deleted = 0;
   try {
     const policies = [
@@ -36,9 +39,11 @@ export default async function handler(req: any, res: any) {
       } while (cursor);
     }
     console.info('Expired audio import cleanup completed', { deleted });
-    return res.status(200).json({ deleted });
+    const cacheDeleted = await cacheCleanup;
+    return res.status(200).json(cacheDeleted === null ? {deleted} : {deleted,cacheDeleted});
   } catch {
     console.error('Expired audio import cleanup failed', { deleted });
+    await cacheCleanup;
     return res.status(502).json({ error: 'Import cleanup could not finish.' });
   }
 }

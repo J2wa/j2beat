@@ -13,6 +13,11 @@ import { requireSession, session } from '../server/auth.js';
 import { get, del } from '@vercel/blob';
 import { annotateAudio, refineAnnotation } from '../server/annotation.js';
 import { runSwarmAnnotation } from '../server/swarm/pipeline.js';
+import { buildCacheReport, cacheDigest, cacheRevision, evidenceForRevision, groundedReuseAllowed, hashAudio, identityHint,
+  prepareAudio, retainAudioCache, reuseCompleteRun, RevisionInProgress, withCacheUsage } from '../server/musicCache.js';
+import { reviseSelectedMusicFields } from '../server/scopedMusicRevision.js';
+import type { CacheOperation } from '../shared/musicCache.js';
+import { splitResearch } from '../shared/research.js';
 export const config = { maxDuration: 300 };
 async function handler(req: any, res: any) {
  if (!requireSession(req, res)) return;
@@ -62,8 +67,13 @@ async function handler(req: any, res: any) {
   }catch{return res.status(400).json({error:'Could not read the audio upload. Please upload again.'});}
   finally{await del(path).catch(()=>{});}
  }
- if (!b || !['annotate','swarm-annotate','refine','suggest','suggest-global'].includes(b.action) || !b.audio || typeof b.audio.data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.audio.data) || typeof b.audio.type !== 'string' || !/^audio\/[a-z0-9.+-]+$/i.test(b.audio.type)) return res.status(400).json({error:'Provide a valid audio file.'});
- if (!b.audio.path && b.audio.data.length > 4194304) return res.status(413).json({error:'Use the direct upload flow for this file.'});
+ const revisionScope = b?.revisionScope;
+ if (revisionScope !== undefined && (b?.action !== 'refine' || !['matrix','sections'].includes(revisionScope))) return res.status(400).json({error:'Choose a supported revision scope.'});
+ const needsAudio = !revisionScope || b?.audio != null;
+ if (!b || !['annotate','swarm-annotate','refine','suggest','suggest-global'].includes(b.action) || (needsAudio &&
+   (!b.audio || typeof b.audio.data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.audio.data) || typeof b.audio.type !== 'string' || !/^audio\/[a-z0-9.+-]+$/i.test(b.audio.type)))) return res.status(400).json({error:'Provide a valid audio file.'});
+ if (b.audio && !b.audio.path && b.audio.data.length > 4194304) return res.status(413).json({error:'Use the direct upload flow for this file.'});
+ if (b.assignmentScope !== undefined && (typeof b.assignmentScope !== 'string' || b.assignmentScope.length > 120)) return res.status(400).json({error:'Invalid assignment scope.'});
  if (b.songHint !== undefined && (typeof b.songHint !== 'string' || b.songHint.length > 500)) return res.status(400).json({error:'Invalid song filename clue.'});
  if (![b.creativeGuidance,b.feedback,b.previousResult].every(v => v === undefined || (typeof v === 'string' && v.length <= 120000))) return res.status(400).json({error:'The supplied text is invalid or too long.'});
  if (b.action === 'refine' && (!b.previousResult || !b.feedback?.trim())) return res.status(400).json({error:'Provide an annotation and correction instructions.'});
@@ -92,27 +102,65 @@ async function handler(req: any, res: any) {
     if (claim && preview) latestPreview = preview;
     if (streaming) emit({stage, preview});
    }, async () => {
-    const legacy = () => recordAnnotation(account, b.songHint || '', b.audioDuration, 'legacy', () => annotateAudio(...args));
-    switch (b.action) {
-     case 'suggest': return { text: await suggestMusic(b.audio,b.audioDuration,requestedModel,b.suggestionStarts) };
-     case 'suggest-global': return { text: await suggestGlobalMusic(b.audio,b.audioDuration,requestedModel,undefined,b.songHint) };
-     case 'refine': return { text: await refineAnnotation(b.audio,b.previousResult,b.feedback,...args.slice(1) as [boolean,boolean,string,number,ModelId,string], ...(b.preserveSectionStarts === true ? [true] as const : [])) };
-     case 'swarm-annotate': {
-      if (resolvedSwarmMode === 'legacy') return legacy();
-      return runSwarmAnnotation({
+    if (b.action === 'suggest') return { text: await suggestMusic(b.audio,b.audioDuration,requestedModel,b.suggestionStarts) };
+    if (b.action === 'suggest-global') return { text: await suggestGlobalMusic(b.audio,b.audioDuration,requestedModel,undefined,b.songHint) };
+    const revision = b.action === 'refine';
+    const operation: CacheOperation = !revision ? 'new_audio' : revisionScope === 'matrix' ? 'matrix_revision'
+      : revisionScope === 'sections' ? 'section_revision' : 'full_revision';
+    return withCacheUsage(account, operation, async context => {
+     const audioSha = b.audio ? hashAudio(b.audio.data) : undefined;
+     if (revision) {
+      context.force = b.forceFresh === true;
+      context.assignment = b.assignmentScope;
+      context.researchHint = cacheDigest(revisionScope
+       ? [identityHint(b.songHint || ''),b.creativeGuidance || '']
+       : [identityHint(b.songHint || ''),b.creativeGuidance || '',b.feedback]);
+      await evidenceForRevision(context,b.runId,audioSha,{currentText:b.previousResult,guidance:b.creativeGuidance,filename:b.songHint});
+      const text = revisionScope ? await reviseSelectedMusicFields({
+       context,scope:revisionScope,source:b.previousResult,instructions:b.feedback,guidance:b.creativeGuidance || '',
+       audio:b.audio,duration:b.audioDuration,model:requestedModel,filename:b.songHint || '',simplified:!!b.isSimplified,accurate:!!b.isHighAccuracy,
+      }) : (await cacheRevision(context, [b.previousResult,b.feedback,b.creativeGuidance,b.songHint,requestedModel,
+       b.audio.type,b.audioDuration,!!b.isSimplified,!!b.isHighAccuracy,b.preserveSectionStarts === true],
+       async () => {
+        context.regenerated.add('Annotation refinement');
+        return {text:await refineAnnotation(b.audio,b.previousResult,b.feedback,...args.slice(1) as [boolean,boolean,string,number,ModelId,string], ...(b.preserveSectionStarts === true ? [true] as const : []))};
+       }, value => Boolean(value.text?.trim()) && (b.preserveSectionStarts === true ||
+        (groundedReuseAllowed() && splitResearch(value.text).research?.status === 'grounded')))).text;
+      return {text,cache:buildCacheReport(context),scoped:!!revisionScope};
+     }
+     const mode = isSwarmAction ? resolvedSwarmMode : 'legacy';
+     const fingerprint = b.acousticFingerprint && typeof b.acousticFingerprint === 'object' ? b.acousticFingerprint : null;
+     const key = await prepareAudio(context,audioSha!,{
+      mode,model:requestedModel,filename:b.songHint || '',guidance:b.creativeGuidance || '',duration:b.audioDuration,
+      simplified:!!b.isSimplified,accurate:!!b.isHighAccuracy,fingerprint,mimeType:b.audio.type,
+      force:b.forceFresh === true,assignment:b.assignmentScope,
+     });
+     const cached = key && await reuseCompleteRun(context,key,trackName,b.audioDuration,mode);
+     if (cached) {
+      if (streaming) emit({stage:'Reusing completed annotation'});
+      return {...cached,cache:buildCacheReport(context)};
+     }
+     try {
+      const result = mode === 'legacy'
+       ? await recordAnnotation(account, b.songHint || '', b.audioDuration, 'legacy', () => annotateAudio(...args))
+       : await runSwarmAnnotation({
        audio: b.audio,
        duration: b.audioDuration,
-       swarmMode: resolvedSwarmMode,
+       swarmMode: mode,
        requestedModel,
        isSimplified: !!b.isSimplified,
        creativeGuidance: b.creativeGuidance || '',
        songHint: b.songHint || '',
-       fingerprint: b.acousticFingerprint && typeof b.acousticFingerprint === 'object' ? b.acousticFingerprint : null,
+       fingerprint,
        createdBy: account,
       });
+      await retainAudioCache(context,key,result,b.audioDuration);
+      return {...result,cache:buildCacheReport(context)};
+     } catch (error) {
+      await retainAudioCache(context,key);
+      throw error;
      }
-     default: return legacy();
-    }
+    });
    }));
    const draft = claim && await keepAnnotationDraft(claim, {
     text: payload.text, runId: 'runId' in payload ? payload.runId : null, trackName, duration: b.audioDuration,
@@ -130,6 +178,11 @@ async function handler(req: any, res: any) {
     }
    }
    if (claim) await releaseAnnotation(claim).catch(() => {});
+   if (error instanceof RevisionInProgress) {
+    const failure = {code:'REVISION_IN_PROGRESS',error:error.message};
+    if (streaming) { emit(failure); return res.end(); }
+    return res.status(409).json(failure);
+   }
    if (error instanceof AnalysisError || error instanceof AnnotationDraftError) {
     const failure = {code: error.code, error: error instanceof AnalysisError ? error.message + ' Your input has been preserved.' : error.message};
     if (streaming) { emit(failure); return res.end(); }

@@ -7,7 +7,8 @@ import { TEMPO_BUCKETS } from '../../shared/goldenAnnotation';
 import { mergeSplitMarks, displayTimestamp, timestampSeconds } from '../../shared/manualSegments';
 import { splitResearch, researchAsMarkdown } from '../../shared/research';
 import { annotateAudioRun, AnnotationGenerationError, suggestAudio, suggestGlobalAudio } from '../services/geminiService';
-import { automaticallyHumanize } from '../services/humanizerService';
+import { automaticallyHumanize, requestMusicWording } from '../services/humanizerService';
+import type { CacheReport } from '../../shared/musicCache';
 import type { ModelId, StudioMode } from '../../shared/models';
 import { parseAnnotation } from '../utils/annotationForm';
 import {
@@ -31,6 +32,8 @@ const INSTRUCTIONS = [
 type Props = {
   active: boolean;
   modePicker: ReactNode;
+  cacheOptions?: {forceFresh?:boolean;assignmentScope?:string};
+  onCache?: (report: CacheReport | null)=>void;
   swarmMode?: StudioMode;
   listeningModel: ModelId;
   writingModel: ModelId;
@@ -71,7 +74,7 @@ function reviewText(text: string) {
     : part);
 }
 
-export function ManualMode({active, modePicker, swarmMode, listeningModel, writingModel, marksRequest, playerMarks, file, duration, currentTime, renderPlayer, onSeek, onPlaySection, needsFinalization, beforeGenerate, onDraftReady, onGenerationBlocked, onComplete, onBusy}: Props) {
+export function ManualMode({active, modePicker, cacheOptions, onCache, swarmMode, listeningModel, writingModel, marksRequest, playerMarks, file, duration, currentTime, renderPlayer, onSeek, onPlaySection, needsFinalization, beforeGenerate, onDraftReady, onGenerationBlocked, onComplete, onBusy}: Props) {
   const [sheet, setSheet] = useState(loadSheet);
   const {rows, notes, tags, song} = sheet;
   const starts = useMemo(() => rows.map(row => timestampSeconds(row.start)), [rows]);
@@ -255,13 +258,15 @@ export function ManualMode({active, modePicker, swarmMode, listeningModel, writi
       let text: string;
       let runId: string | null;
       let draftId: string | undefined;
+      let report: CacheReport | null = null;
       if (useAudio) {
         const guidance = 'Use the supplied section starts and labels. Verify audible observations against the recording. For Lyrical Evocation, use verified song research where needed. Mark other unresolved details [NEEDS INPUT: reason].\n\n' + input;
-        const annotation = await annotateAudioRun(file, true, true, guidance, duration, writingModel, swarmMode);
+        const annotation = await annotateAudioRun(file, true, true, guidance, duration, writingModel, swarmMode, cacheOptions);
         runId = annotation.runId;
+        report = annotation.cache ?? null;
         draftId = annotation.draftId;
         setStage('Finishing wording');
-        text = (await automaticallyHumanize(annotation.text, writingModel)).text;
+        text = (await automaticallyHumanize(annotation.text, writingModel, request => requestMusicWording({...request,automatic:true}))).text;
       } else {
         const response = await fetch('/api/manual', {
           method: 'POST',
@@ -281,6 +286,7 @@ export function ManualMode({active, modePicker, swarmMode, listeningModel, writi
       const prepared = prepareManualDraft(text, sheet, useAudio);
       setDraft({text: prepared, sheet, track: file, useAudio});
       onDraftReady(prepared, runId, draftId);
+      onCache?.(report);
       setConfirmed(false);
       goTo(3);
     } catch (cause) {

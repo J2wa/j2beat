@@ -6,6 +6,8 @@ export interface ResearchReport {
   sources: { id: number; title: string; url: string }[];
   queries: string[];
   searchEntryPoint?: string;
+  researchedAt?: string;
+  fromCache?: boolean;
 }
 
 const MARKER = '\n\n<!-- ACES_RESEARCH_V1 ';
@@ -32,6 +34,8 @@ export function splitResearch(text: string): { annotation: string; research?: Re
       sources: data.sources.filter((s: any) => s && Number.isInteger(s.id) && typeof s.title === 'string' && safeSourceUrl(s.url)).slice(0, 30),
       queries: data.queries.filter((q: unknown) => typeof q === 'string').slice(0, 20),
       searchEntryPoint: typeof data.searchEntryPoint === 'string' ? data.searchEntryPoint.slice(0, 60000) : undefined,
+      ...(typeof data.researchedAt === 'string' && Number.isFinite(Date.parse(data.researchedAt)) ? {researchedAt:data.researchedAt} : {}),
+      ...(data.fromCache === true && data.status === 'grounded' ? {fromCache:true} : {}),
     }};
   } catch { return { annotation }; }
 }

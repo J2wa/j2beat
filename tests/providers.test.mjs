@@ -12,7 +12,7 @@ const source=readFileSync(new URL('../server/providers.ts',import.meta.url),'utf
  .replace("import { GoogleGenAI, ThinkingLevel } from '@google/genai';",'const GoogleGenAI = globalThis.MockGoogleGenAI; const ThinkingLevel = {LOW:"LOW"};')
  .replace("'../shared/models.js'",JSON.stringify(new URL('../shared/models.ts',import.meta.url).href));
 const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
-const {generateWithFallback}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {generateWithFallback,GeminiAudioFiles}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 process.env.GEMINI_API_KEY='test';
 delete process.env.OPENROUTER_API_KEY;
 const request={contents:[{parts:[{text:'test'}]}],config:{systemInstruction:'test',temperature:0.2}};
@@ -244,3 +244,18 @@ await adminGeminiKeyContext.run({ key: 'selected-admin-key', neon: true }, async
   assert.equal((await generateWithFallback(paidRequest)).text, 'annotation');
 });
 assert.deepEqual([...new Set(usedKeys)], ['selected-admin-key']);
+
+const sameRunFiles = new GeminiAudioFiles();
+let uploads = 0;
+async function uploadFixture() { const id=++uploads; await Promise.resolve(); return {uri:'mock-upload-' + id,mimeType:'audio/wav'}; }
+const fixture = {data:Buffer.from('fixture recording').toString('base64'),mimeType:'audio/wav'};
+const together = await Promise.all([
+ sameRunFiles.getOrUpload('key-a',fixture,uploadFixture),
+ sameRunFiles.getOrUpload('key-a',{...fixture},uploadFixture),
+ sameRunFiles.getOrUpload('key-b',fixture,uploadFixture),
+]);
+assert.equal(uploads,2);
+assert.equal(together[0].uri,together[1].uri);
+assert.notEqual(together[0].uri,together[2].uri);
+await sameRunFiles.dispose();
+console.log('Passed same-audio concurrent provider upload deduplication with key isolation.');

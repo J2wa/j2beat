@@ -1,4 +1,5 @@
-import { recordModelUsage } from './runUsage.js';
+import { createHash } from 'node:crypto';
+import { recordAudioUpload, recordModelAttempt, recordModelUsage } from './runUsage.js';
 import { adminGeminiKeyContext, geminiKeysForModel } from './apiKeys.js';
 import { MELODY_PRIORITY } from '../shared/melody.js';
 import { reportProgress } from './progress.js';
@@ -34,7 +35,9 @@ type UploadedAudio = {uri: string; mimeType: string};
 // Scoped to one annotation run. The same inline audio object is passed to each
 // listening pass, and an uploaded URI is only used with its original API key.
 export class GeminiAudioFiles {
- private readonly ready = new Map<string, Map<InlineAudio, UploadedAudio>>();
+ private readonly ready = new Map<string, Map<string, UploadedAudio>>();
+ private readonly uploading = new Map<string, Promise<UploadedAudio>>();
+ private readonly mediaIds = new WeakMap<InlineAudio, string>();
  private readonly caches = new Map<string, Promise<string | null>>();
  // Prefer a key that already holds this run's audio to avoid uploading it again.
  preferUploadedKeys(keys: string[]) {
@@ -43,13 +46,36 @@ export class GeminiAudioFiles {
 
  private readonly cleanup: (() => Promise<unknown>)[] = [];
 
+ private mediaId(audio: InlineAudio) {
+  let id = this.mediaIds.get(audio);
+  if (!id) {
+   id = createHash('sha256').update(audio.mimeType).update('\0').update(audio.data, 'base64').digest('hex');
+   this.mediaIds.set(audio, id);
+  }
+  return id;
+ }
+
  get(apiKey: string, audio: InlineAudio) {
-  return this.ready.get(apiKey)?.get(audio);
+  return this.ready.get(apiKey)?.get(this.mediaId(audio));
  }
 
  set(apiKey: string, audio: InlineAudio, file: UploadedAudio) {
   if (!this.ready.has(apiKey)) this.ready.set(apiKey, new Map());
-  this.ready.get(apiKey)!.set(audio, file);
+  this.ready.get(apiKey)!.set(this.mediaId(audio), file);
+ }
+
+ async getOrUpload(apiKey: string, audio: InlineAudio, upload: () => Promise<UploadedAudio>) {
+  const stored = this.get(apiKey, audio);
+  if (stored) return stored;
+  const key = createHash('sha256').update(apiKey).update('\0').update(this.mediaId(audio)).digest('hex');
+  const existing = this.uploading.get(key);
+  if (existing) return existing;
+  const promise = upload().then(file => {
+   this.set(apiKey, audio, file);
+   return file;
+  }).finally(() => this.uploading.delete(key));
+  this.uploading.set(key, promise);
+  return promise;
  }
 
  track(ai: GoogleGenAI, name: string) {
@@ -65,10 +91,10 @@ export class GeminiAudioFiles {
   sharedSystem: string;
   deadline: number;
  }): Promise<string | null> {
-  if (typeof (params.ai as any)?.caches?.create !== 'function' || Date.now() + 8000 >= params.deadline) {
+  if (params.model.startsWith('gemini-4-') || typeof (params.ai as any)?.caches?.create !== 'function' || Date.now() + 8000 >= params.deadline) {
    return Promise.resolve(null);
   }
-  const cacheKey = `${params.apiKey}::${params.model}::${params.sharedSystem.length}::${params.audio.mimeType}::${params.audio.data.length}::${params.audio.data.slice(0, 24)}`;
+  const cacheKey = createHash('sha256').update(JSON.stringify([params.apiKey, params.model, params.sharedSystem, this.mediaId(params.audio)])).digest('hex');
   const existing = this.caches.get(cacheKey);
   if (existing) return existing;
   const promise = (async (): Promise<string | null> => {
@@ -95,6 +121,7 @@ export class GeminiAudioFiles {
  }
 
  async dispose() {
+  await Promise.allSettled(this.uploading.values());
   this.ready.clear();
   this.caches.clear();
   await Promise.allSettled(this.cleanup.splice(0).map(async remove => remove()));
@@ -191,6 +218,8 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
         let file = audioFiles.get(apiKey!, audio);
         if (!file && useFilesApi) {
           operation = 'audio upload';
+          file = await audioFiles.getOrUpload(apiKey!, audio, async () => {
+          recordAudioUpload();
           const uploaded = await ai.files.upload({
             file: new Blob([Buffer.from(audio.data, 'base64')], {type:audio.mimeType}),
             config: {mimeType:audio.mimeType, httpOptions:{timeout:Math.min(neon ? 50000 : 30000,timeout())}},
@@ -206,8 +235,8 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
             readyFile = await ai.files.get({name:uploaded.name,config:{httpOptions:{timeout:timeout()}}});
           }
           if (readyFile.state === 'FAILED') throw new Error('Audio processing failed');
-          file = {uri:uploaded.uri, mimeType:audio.mimeType};
-          audioFiles.set(apiKey!, audio, file);
+          return {uri:uploaded.uri, mimeType:audio.mimeType};
+          });
         }
         if (file) content.parts[index] = {fileData:{fileUri:file.uri,mimeType:file.mimeType}};
         if (!firstAudio) firstAudio = { original: audio, mediaPart: content.parts[index] };
@@ -262,6 +291,7 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
       }
     }
     operation = 'generation';
+    recordModelAttempt({audio: Boolean(firstAudio)});
     const result=await ai.models.generateContent({...request,model,contents:finalContents,config});
     text=result.text;
     const meta = (result as any)?.usageMetadata;
@@ -276,6 +306,7 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
     if(result.candidates?.[0]?.finishReason !== 'STOP')throw new Error('Incomplete output');
    } else {
     const content=request.contents.flatMap((c:any)=>c.parts.map((p:any)=>p.text?{type:'text',text:p.text}:{type:'input_audio',input_audio:{data:p.inlineData.data,format:({'audio/mpeg':'mp3','audio/x-wav':'wav','audio/wave':'wav','audio/x-aiff':'aiff'} as Record<string,string>)[p.inlineData.mimeType] || p.inlineData.mimeType.split('/')[1]}}));
+    recordModelAttempt({audio: content.some((part: any) => part.type === 'input_audio')});
     const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',signal:AbortSignal.timeout(timeout()),headers:{Authorization:`Bearer ${process.env.OPENROUTER_API_KEY}`,'Content-Type':'application/json','X-Title':'ACES Music'},body:JSON.stringify({model,messages:[{role:'system',content:system},{role:'user',content}],temperature:0.2,...(model === NEMOTRON_MODEL ? {max_tokens:8192,reasoning:{enabled:false}} : {})})});
     if(!response.ok)throw Object.assign(new Error('Provider request failed'), {status:response.status});
     const result=await response.json();

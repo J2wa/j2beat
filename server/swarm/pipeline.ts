@@ -17,6 +17,9 @@ import { synthesizeWithOrchestrator } from './orchestrator.js';
 import { runAudioPatchCritic } from './patchCritic.js';
 import { retrieveSwarmContext } from './retriever.js';
 import { runListeningSwarm } from './specialists.js';
+import type { SwarmListeningBundle } from './specialists.js';
+import { buildCacheReport, musicCacheContext } from '../musicCache.js';
+import { runUsage } from '../runUsage.js';
 
 export async function runSwarmAnnotation(
   params: {
@@ -56,8 +59,14 @@ export async function runSwarmAnnotation(
     generate(req, { ...opts, audioFiles });
 
   try {
+    const cache = musicCacheContext.getStore();
+    const saved = cache?.evidence?.pipeline === 'swarm' ? cache.evidence.observations as unknown as SwarmListeningBundle : null;
+    if (saved) {
+      cache.reused.add('Listening evidence');
+      reportProgress('Reusing previous listening evidence');
+    } else cache?.regenerated.add('Listening evidence');
     // 1. Parallel specialist listening (3 focused listeners in Balanced, 1 in Budget).
-    const bundle = await runListeningSwarm(
+    const bundle = saved ? {...saved,calls:[],modelsUsed:{}} : await runListeningSwarm(
       {
         audioPart,
         duration,
@@ -70,6 +79,9 @@ export async function runSwarmAnnotation(
       },
       generateWithSharedFiles,
     );
+    if (cache && !saved) {
+      cache.evidence = {pipeline:'swarm', observations:{structure:bundle.structure,instruments:bundle.instruments,global:bundle.global}};
+    }
 
     const allCalls: ModelCallCost[] = [...bundle.calls];
     const modelsUsed: Record<string, string> = { ...bundle.modelsUsed };
@@ -111,7 +123,7 @@ export async function runSwarmAnnotation(
         );
         const actualResearchModel = researchModelUsed || researchModel;
         modelsUsed.research = actualResearchModel;
-        allCalls.push({
+        if (!songResearch.fromCache) allCalls.push({
           agent: 'song_researcher',
           model: actualResearchModel,
           usage: researchUsage,
@@ -265,6 +277,8 @@ export async function runSwarmAnnotation(
     });
     const finalLintReport = lintAnnotation(finalText, duration, retrieved.playbook.clicheBlocklist);
     const totals = sumTokenUsage(allCalls);
+    const measured = runUsage.getStore();
+    cache?.regenerated.add('Annotation');
 
     // 7. Persist initial AI-only snapshot in Supabase for diff-based self-improvement.
     const runId = await saveInitialRun({
@@ -274,7 +288,7 @@ export async function runSwarmAnnotation(
       userGuidance: params.creativeGuidance,
       swarmMode,
       acousticFingerprint: params.fingerprint ?? null,
-      specialistOutputs: {
+      specialistOutputs: saved ? null : {
         structure: bundle.structure,
         instruments: bundle.instruments,
         global: bundle.global,
@@ -284,8 +298,9 @@ export async function runSwarmAnnotation(
       segmentConfidence: critic.segmentConfidence,
       playbookVersion: retrieved.playbook.version,
       modelsUsed,
-      tokenUsage: totals.usage,
-      estimatedCostUsd: totals.costUsd,
+      tokenUsage: measured ? {...measured.tokens,partial:measured.partial || measured.unmetered > 0} : totals.usage,
+      estimatedCostUsd: measured?.cost ?? totals.costUsd,
+      cacheReport: cache?.settings ? buildCacheReport(cache) : undefined,
     });
 
     const swarmMeta: SwarmRunMeta = {

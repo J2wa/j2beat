@@ -2,6 +2,8 @@ import { DEFAULT_MODEL, type ModelId, type SwarmMode } from '../../shared/models
 import type { AcousticFingerprint, SwarmRunMeta } from '../../shared/swarmTypes';
 import { splitResearch } from '../../shared/research';
 import { put } from "@vercel/blob/client";
+import type { CacheReport } from "../../shared/musicCache";
+import type { RevisionScope } from "../../shared/scopedRevision";
 const progress = (stage:string) => window.dispatchEvent(new CustomEvent('analysis-progress',{detail:stage}));
 
 function errorMessage(value: unknown, fallback: string): string {
@@ -17,6 +19,8 @@ export interface SwarmAnnotateResponse {
   runId: string | null;
   draftId?: string;
   incomplete?: boolean;
+  cache?: CacheReport;
+  scoped?: boolean;
   swarmMeta?: SwarmRunMeta;
 }
 
@@ -26,11 +30,11 @@ export class AnnotationGenerationError extends Error {
   }
 }
 // Provider calls and prompt assembly run in the server function.
-async function requestPayload(audioFile: File, options: Record<string, unknown>, onPreview?: (text: string) => void): Promise<SwarmAnnotateResponse> {
+async function requestPayload(audioFile: File | null, options: Record<string, unknown>, onPreview?: (text: string) => void): Promise<SwarmAnnotateResponse> {
   progress('Preparing audio upload');
-  let audio: {data?:string;path?:string;type:string};
-  const type=audioFile.type || (audioFile.name.endsWith('.wav')?'audio/wav':'audio/mpeg');
-  if(audioFile.size > 3*1024*1024) {
+  let audio: {data?:string;path?:string;type:string} | undefined;
+  const type=audioFile?.type || (audioFile?.name.endsWith('.wav')?'audio/wav':'audio/mpeg');
+  if(audioFile && audioFile.size > 3*1024*1024) {
     if(audioFile.size>100*1024*1024)throw new Error('Audio uploads currently support files up to 100 MB.');
     const extension=audioFile.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g,'') || 'mp3';
     const pathname = `audio/${crypto.randomUUID()}.${extension}`;
@@ -48,7 +52,7 @@ async function requestPayload(audioFile: File, options: Record<string, unknown>,
         onUploadProgress:({percentage})=>progress(percentage >= 100 ? 'Finalizing audio upload' : `Uploading audio — ${Math.floor(percentage)}%`)});
     } catch { throw new Error('Audio upload failed or exceeded 2 minutes. The AI has not started. Check your connection or try a smaller audio file.'); }
     audio={path:blob.pathname,type};
-  } else {
+  } else if (audioFile) {
   progress('Reading audio file');
   const data = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -62,7 +66,7 @@ async function requestPayload(audioFile: File, options: Record<string, unknown>,
   const response = await fetch('/api/annotate', {
     signal: AbortSignal.timeout(300000),
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept:'application/x-ndjson' },
-    body: JSON.stringify({ audio, songHint: audioFile.name.slice(0, 500), ...options }),
+    body: JSON.stringify({ audio, songHint: audioFile?.name.slice(0, 500), ...options }),
   }).catch((error) => {
     if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('AI processing timed out after 5 minutes. Your input is preserved. Try a shorter clip or switch analysis modes.');
     throw new Error('Connection to the analysis server was lost. Check your internet connection and retry.');
@@ -79,7 +83,7 @@ async function requestPayload(audioFile: File, options: Record<string, unknown>,
           if(event.stage) progress(event.stage);
           if(typeof event.preview === 'string') onPreview?.(event.preview);
           if(event.error) throw new AnnotationGenerationError(errorMessage(event.error, 'AI analysis failed. Your input is preserved. Please retry.'), event.code);
-          if(event.text) result = { text: event.text, runId: event.runId ?? null, draftId: event.draftId, incomplete: event.incomplete, swarmMeta: event.swarmMeta };
+          if(event.text) result = { text: event.text, runId: event.runId ?? null, draftId: event.draftId, incomplete: event.incomplete, swarmMeta: event.swarmMeta, cache:event.cache, scoped:event.scoped };
         }
         if(done) break;
       }
@@ -93,7 +97,7 @@ async function requestPayload(audioFile: File, options: Record<string, unknown>,
   const body = await response.json().catch(() => ({error: response.status === 504 ? 'The analysis server timed out. Try a shorter clip or switch analysis modes.' : `Analysis server returned an unexpected response (HTTP ${response.status}). Please retry.`}));
   if (!response.ok) throw new AnnotationGenerationError(errorMessage(body.error, `Analysis failed (HTTP ${response.status}). Your input is preserved. Please retry.`), body.code);
   if (!body.text) throw new Error('The server returned an empty annotation. Please retry.');
-  return { text: body.text, runId: body.runId ?? null, draftId: body.draftId, incomplete: body.incomplete, swarmMeta: body.swarmMeta };
+  return { text: body.text, runId: body.runId ?? null, draftId: body.draftId, incomplete: body.incomplete, swarmMeta: body.swarmMeta, cache:body.cache, scoped:body.scoped };
 }
 async function request(audioFile: File, options: Record<string, unknown>): Promise<string> {
   return (await requestPayload(audioFile, options)).text;
@@ -108,6 +112,9 @@ export function annotateAudioSwarm(
     swarmMode?: SwarmMode;
     acousticFingerprint?: AcousticFingerprint | null;
     onPreview?: (text: string) => void;
+    forceFresh?: boolean;
+    assignmentScope?: string;
+    isHighAccuracy?: boolean;
   } = {},
 ) {
   return requestPayload(audioFile, {
@@ -118,10 +125,13 @@ export function annotateAudioSwarm(
     model: options.model ?? DEFAULT_MODEL,
     swarmMode: options.swarmMode,
     acousticFingerprint: options.acousticFingerprint ?? undefined,
+    forceFresh: options.forceFresh,
+    assignmentScope: options.assignmentScope,
+    isHighAccuracy: options.isHighAccuracy,
   }, options.onPreview);
 }
-export function annotateAudioRun(audioFile: File, isSimplified = false, isHighAccuracy = false, creativeGuidance = '', audioDuration = 0, model: ModelId = DEFAULT_MODEL, swarmMode?: SwarmMode) {
-  return requestPayload(audioFile, {action:'annotate', isSimplified, isHighAccuracy, creativeGuidance, audioDuration, model, swarmMode});
+export function annotateAudioRun(audioFile: File, isSimplified = false, isHighAccuracy = false, creativeGuidance = '', audioDuration = 0, model: ModelId = DEFAULT_MODEL, swarmMode?: SwarmMode, cacheOptions?: {forceFresh?:boolean;assignmentScope?:string}) {
+  return requestPayload(audioFile, {action:'annotate', isSimplified, isHighAccuracy, creativeGuidance, audioDuration, model, swarmMode, ...cacheOptions});
 }
 export async function annotateAudio(...args: Parameters<typeof annotateAudioRun>): Promise<string> {
   return (await annotateAudioRun(...args)).text;
@@ -136,4 +146,19 @@ export function suggestAudio(audioFile:File,audioDuration:number,model:ModelId=D
 
 export function suggestGlobalAudio(audioFile: File, audioDuration: number, model: ModelId = DEFAULT_MODEL, identity = '', swarmMode?: SwarmMode) {
  return request(audioFile, {action: 'suggest-global', audioDuration, model, swarmMode, songHint: [identity, audioFile.name].filter(Boolean).join(' — ').slice(0, 500)});
+}
+
+export async function reviseMusic(audio: File | null, options: {
+  previousResult:string; feedback:string; isSimplified:boolean; isHighAccuracy:boolean; creativeGuidance:string;
+  audioDuration:number; model:ModelId; revisionScope?:RevisionScope; runId?:string | null; forceFresh?:boolean; assignmentScope?:string;
+}) {
+  const request = {action:'refine',...options,preserveSectionStarts:options.revisionScope === 'sections'};
+  if (options.revisionScope && options.runId && !options.forceFresh) {
+    try { return await requestPayload(null,request); }
+    catch (error) {
+      if (!audio || !(error instanceof AnnotationGenerationError) || error.code !== 'AUDIO_REQUIRED') throw error;
+    }
+  }
+  if (!audio) throw new Error('Upload the original recording to revise this annotation.');
+  return requestPayload(audio,request);
 }

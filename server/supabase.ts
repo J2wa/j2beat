@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { AnnotationDiff } from '../shared/annotationDiff.js';
+import type { CacheReport } from '../shared/musicCache.js';
 import type { AnnotationLintReport } from '../shared/annotationLint.js';
 import type { AnnotationSection, GlobalMetadata } from '../shared/annotationParser.js';
 import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type SwarmMode } from '../shared/models.js';
@@ -103,6 +104,8 @@ export async function saveInitialRun(input: {
   modelsUsed: Record<string, string>;
   tokenUsage: TokenUsage & {partial?: boolean};
   estimatedCostUsd: number;
+  cacheSourceRunId?: string;
+  cacheReport?: CacheReport;
 }): Promise<string | null> {
   const db = getSupabaseClient();
   if (!db) return null;
@@ -118,7 +121,7 @@ export async function saveInitialRun(input: {
         swarm_mode: input.swarmMode,
         acoustic_fingerprint: input.acousticFingerprint ?? null,
         specialist_outputs: input.specialistOutputs ?? null,
-        initial_ai_output: input.initialAiOutput,
+        initial_ai_output: input.cacheSourceRunId ? '' : input.initialAiOutput,
         initial_lint_report: input.initialLintReport,
         segment_confidence: input.segmentConfidence,
         playbook_version: input.playbookVersion,
@@ -126,6 +129,8 @@ export async function saveInitialRun(input: {
         token_usage: input.tokenUsage,
         estimated_cost_usd: input.estimatedCostUsd,
         status: 'draft',
+        ...(input.cacheSourceRunId ? {cache_source_run_id: input.cacheSourceRunId} : {}),
+        ...(input.cacheReport ? {cache_report: input.cacheReport} : {}),
       })
       .select('id')
       .single();
@@ -249,16 +254,44 @@ export async function setGoldStatus(
   return !error;
 }
 
-export async function getRunById(runId: string): Promise<{ initial_ai_output: string; track_name: string } | null> {
+export async function getRunById(runId: string, account: string): Promise<{ initial_ai_output: string; track_name: string } | null> {
   const db = getSupabaseClient();
   if (!db) return null;
-  const { data, error } = await db
+  const query = (id: string) => db
     .from('annotation_runs')
-    .select('initial_ai_output, track_name')
-    .eq('id', runId)
+    .select('initial_ai_output, track_name, cache_source_run_id')
+    .eq('id', id)
+    .eq('created_by', account)
     .single();
+  const {data,error} = await query(runId);
+  if (error?.code === '42703' || error?.code === 'PGRST204') {
+    const legacy = await db.from('annotation_runs').select('initial_ai_output, track_name').eq('id',runId).eq('created_by',account).single();
+    return legacy.error ? null : legacy.data;
+  }
   if (error || !data) return null;
+  if (data.cache_source_run_id) {
+    const source = await query(data.cache_source_run_id);
+    if (!source.error && source.data) return {...data,initial_ai_output:source.data.initial_ai_output};
+  }
   return data;
+}
+
+async function initialRuns(db: SupabaseClient, ids: string[]) {
+  const fields = 'id, created_by, user_guidance, acoustic_fingerprint, specialist_outputs, initial_ai_output';
+  const response = await db.from('annotation_runs').select(fields + ', cache_source_run_id').in('id', ids);
+  const legacy = response.error?.code === '42703' || response.error?.code === 'PGRST204'
+    ? await db.from('annotation_runs').select(fields).in('id', ids) : response;
+  const runs = (legacy.data ?? []) as Array<Record<string, any>>;
+  const sourceIds = [...new Set(runs.map(run=>run.cache_source_run_id).filter(Boolean))];
+  if (!sourceIds.length) return runs;
+  const sources = await db.from('annotation_runs').select(fields).in('id',sourceIds);
+  const byId = new Map((sources.data ?? []).map((row:any)=>[row.id,row]));
+  return runs.map(run=>{
+    const source = byId.get(run.cache_source_run_id);
+    return source && source.created_by === run.created_by
+      ? {...run,initial_ai_output:source.initial_ai_output,specialist_outputs:source.specialist_outputs,acoustic_fingerprint:source.acoustic_fingerprint}
+      : run;
+  });
 }
 
 export async function listLibraryRuns(options: { limit?: number; goldOnly?: boolean } = {}): Promise<LibraryRunSummary[]> {
@@ -554,8 +587,7 @@ export async function getEvalHoldoutSet(limit = 30): Promise<
   const runIds = data.map((r: any) => r.run_id).filter(Boolean);
   const runMap = new Map<string, string>();
   if (runIds.length) {
-    const { data: runs } = await db.from('annotation_runs').select('id, initial_ai_output').in('id', runIds);
-    for (const run of runs ?? []) runMap.set(run.id, run.initial_ai_output);
+    for (const run of await initialRuns(db,runIds)) runMap.set(run.id, run.initial_ai_output);
   }
   return data.map((r: any) => ({
     id: r.id,
@@ -722,11 +754,7 @@ export async function exportTrainingDatasetJsonl(format: 'sft' | 'dpo'): Promise
   const runIds = finals.map((f: any) => f.run_id).filter(Boolean);
   const runMap = new Map<string, any>();
   if (runIds.length) {
-    const { data: runs } = await db
-      .from('annotation_runs')
-      .select('id, user_guidance, acoustic_fingerprint, specialist_outputs, initial_ai_output')
-      .in('id', runIds);
-    for (const r of runs ?? []) runMap.set(r.id, r);
+    for (const r of await initialRuns(db,runIds)) runMap.set(r.id, r);
   }
 
   const lines: string[] = [];
