@@ -106,7 +106,7 @@ export async function runSwarmAnnotation(
             lyricalEvocation: bundle.global.lyricalEvocation,
             isInstrumental: bundle.global.isInstrumental,
           },
-          Math.min(deadline, Date.now() + 25000),
+          Math.min(deadline - 60000, Date.now() + 45000),
         );
         const actualResearchModel = researchModelUsed || researchModel;
         modelsUsed.research = actualResearchModel;

@@ -28,7 +28,15 @@ assert.equal(researchFromResponse({text:'MATCH_SUPPORTED',candidates:[{finishRea
 assert.equal(researchFromResponse({...groundedResponse,candidates:[{finishReason:'MAX_TOKENS'}]}).status,'unavailable');
 const noQueries = structuredClone(groundedResponse);
 noQueries.candidates[0].groundingMetadata.webSearchQueries=[];
-assert.equal(researchFromResponse(noQueries).status,'unverified');
+assert.equal(researchFromResponse(noQueries).status,'grounded');
+const prefix = '**MATCH_SUPPORTED**\nBeyoncé: ';
+const cited = 'The arrangement uses piano.';
+const withOffsets = {text:prefix+cited, candidates:[{finishReason:'STOP',content:{parts:[{text:prefix+cited}]},
+  groundingMetadata:{groundingChunks:noQueries.candidates[0].groundingMetadata.groundingChunks,
+    groundingSupports:[{segment:{startIndex:Buffer.byteLength(prefix),endIndex:Buffer.byteLength(prefix+cited)},groundingChunkIndices:[0]}]}}]};
+assert.match(researchFromResponse(withOffsets).summary, /^The arrangement uses piano\. \[1\]/);
+withOffsets.candidates[0].groundingMetadata.groundingSupports[0].segment.endIndex += 1;
+assert.equal(researchFromResponse(withOffsets).status, 'unverified');
 assert.ok(!researchInstruction(unavailableResearch()).includes('example.com'));
 
 const multilingualResponse = structuredClone(groundedResponse);
@@ -61,6 +69,17 @@ let calls:any[]=[];
 const request = {model:'gemini-3.5-flash',contents:[{parts:[{text:stored},{inlineData:{data:'private-audio',mimeType:'audio/wav'}}]}],config:{systemInstruction:'Write labels'}};
 const found = await researchSong(request, {overview:'Piano'}, Date.now()+60000, async r => {calls.push(r);return groundedResponse;});
 assert.equal(found.status,'grounded');
+assert.equal((await researchSong(request, {}, Date.now()+25000, async () => noQueries)).status,'grounded');
+let searches = 0;
+const retryReport = await researchSong(request, {}, Date.now()+25000, async r => {
+  if (++searches === 1) {
+    assert.ok(r.config.httpOptions.timeout <= 12500);
+    return {...groundedResponse,candidates:[{finishReason:'STOP',groundingMetadata:{webSearchQueries:['song']}}]};
+  }
+  return noQueries;
+});
+assert.equal(searches,2);
+assert.equal(retryReport.status,'grounded');
 assert.deepEqual(calls[0].config.tools,[{googleSearch:{}}]);
 assert.equal(calls[0].config.responseMimeType,undefined); // Search stays separate from structured listening.
 assert.ok(!JSON.stringify(calls[0].contents).includes('private-audio'));

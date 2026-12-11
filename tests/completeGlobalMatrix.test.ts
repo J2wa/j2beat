@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { progressContext } from '../server/progress.ts';
 import { completeGlobalMatrix } from '../server/completeGlobalMatrix.ts';
 import { GLOBAL_MATRIX_FIELDS, globalTags } from '../shared/globalMatrix.ts';
 import { serializeAnnotation, parseAnnotation, type GlobalMetadata } from '../shared/annotationParser.ts';
@@ -35,10 +36,19 @@ assert.equal(result.vocalTags, 'Instrumental, No sung vocals');
 assert.equal(result.lyricsTags, 'Lyrics unavailable, Theme unverified');
 assert.equal(splitResearch(repaired).research?.status, 'grounded');
 assert.equal(await completeGlobalMatrix(repaired,options,async()=>assert.fail('Unnecessary repair')), repaired);
-await assert.rejects(completeGlobalMatrix(text,options,async()=>({text:JSON.stringify({instrumentation:{
-  description:'Piano plays.', tags:['Piano','piano','Absent tag'],
-}})})), /Instrumentation/);
-await assert.rejects(completeGlobalMatrix(text,options,async()=>({text:JSON.stringify({instrumentation:{
+let preview = '';
+const sparse = await progressContext.run((_stage, text) => { preview = text ?? ''; }, () =>
+  completeGlobalMatrix(text, options, async () => {
+    assert.ok(preview);
+    return {text:JSON.stringify({instrumentation:{description:'Piano plays.', tags:['Piano','piano','Absent tag']},
+      mix: {description: 'Wrong field', tags:['Wrong','Field']}})};
+  }));
+assert.equal(sparse, preview);
+assert.equal(parseAnnotation(sparse).globalMetadata.instrumentationTags, 'Male lead vocals');
+assert.equal(await completeGlobalMatrix(text, options, async () => { throw Error('Timeout'); }), sparse);
+assert.equal(await completeGlobalMatrix(text, options, async () => ({text:'invalid'})), sparse);
+assert.equal(await completeGlobalMatrix(text, options, async () => ({text:JSON.stringify({instrumentation:{
   description:'Male lead vocals and piano. [1](<https://example.test/invented>)', tags:['Male lead vocals','Piano'],
-}})})), /Instrumentation/);
-console.log('Passed two-tag enforcement, targeted repair, source preservation, and unavailable-field labels.');
+}})})), sparse);
+assert.equal(await completeGlobalMatrix(text, {...options, deadline:0}, async () => assert.fail('expired')), sparse);
+console.log('Passed sparse annotations, targeted tag repair, preview, and citation preservation.');

@@ -382,6 +382,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
 
   const [userFeedback, setUserFeedback] = useState("");
   const [isRefining, setIsRefining] = useState(false);
+  const [annotationPreview, setAnnotationPreview] = useState('');
   const [analysisStage, setAnalysisStage] = useState('Preparing audio');
   useEffect(() => {
     const update = (event: Event) => setAnalysisStage((event as CustomEvent<string>).detail);
@@ -681,6 +682,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     setGuidanceDialog(null);
     setCreativeGuidance(compiledGuidance);
 
+    setAnnotationPreview('');
     setAnalysisStage('Preparing audio');
     setIsProcessing(true);
     setIsEditing(false);
@@ -691,6 +693,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     setMarkAsGold(false);
     setError(null);
     currentArchiveId.current = null;
+    let receivedDraft = '';
     try {
       setHumanizationNotice("");
       const swarmRes = await annotateAudioSwarm(file, {
@@ -698,9 +701,14 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         creativeGuidance: compiledGuidance,
         audioDuration: duration,
         swarmMode: activeMode.id,
+        onPreview: text => {
+          receivedDraft = text;
+          setAnnotationPreview(text);
+        },
         acousticFingerprint,
       });
       const annotation = swarmRes.text;
+      receivedDraft = '';
       setCurrentRunId(swarmRes.runId);
       setInitialAiDraft(annotation);
       setRevisionHistory([{ id: `rev-${Date.now()}-init`, label: 'Initial AI Draft', timestamp: Date.now(), text: annotation }]);
@@ -726,9 +734,21 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       playNotificationSound();
     } catch (err) {
       console.error(err);
-      setError(err instanceof Error ? err.message : "Analysis failed. Please try again.");
+      if (receivedDraft) {
+        setResult(receivedDraft);
+        parseSections(receivedDraft);
+        setInitialAiDraft(receivedDraft);
+        setCurrentRunId(null);
+        setSwarmMeta(null);
+        setRevisionHistory([{ id: `rev-${Date.now()}-draft`, label: 'Recovered AI Draft', timestamp: Date.now(), text: receivedDraft }]);
+        saveAnnotation(receivedDraft, file, duration, currentArchiveId.current);
+        setHumanizationNotice('Draft recovered. Tag review did not finish.');
+      } else {
+        setError(err instanceof Error ? err.message : "Analysis failed. Please try again.");
+      }
     } finally {
       setIsProcessing(false);
+      setAnnotationPreview('');
     }
   };
 
@@ -2174,6 +2194,12 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                     <span className={uploadPercent === undefined ? 'indeterminate' : 'determinate'} style={uploadPercent === undefined ? undefined : { width: `${uploadPercent}%` }} />
                   </div>
                   <small>{elapsedSeconds > 90 ? 'Taking longer than usual. You can keep listening while you wait.' : 'You can keep listening while the annotation runs.'}</small>
+                </section>
+              )}
+              {isProcessing && annotationPreview && (
+                <section aria-label="Annotation draft" className="markdown-body">
+                  <h3>Annotation draft</h3>
+                  <AnnotationMarkdown text={splitResearch(annotationPreview).annotation} />
                 </section>
               )}
               {audioQaIncomplete && !isProcessing && (

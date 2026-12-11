@@ -69,3 +69,13 @@ assert.match(requests[0].request.config.systemInstruction, /Never infer gender o
 assert.match(requests[0].request.config.systemInstruction, /in any language, including mixed-language lyrics/);
 assert.ok(requests.every(({request}) => request.config.systemInstruction.includes(PLAIN_MUSIC_PROSE)));
 console.log('Passed whole-song suggestion validation, unsupported field handling, and shared audio across format retries.');
+
+const incomplete = {...fullSuggestions, playingStyle:{notes:'A single sustained note.', tags:['Sustained']}};
+let suggestionCalls = 0;
+const sparse = await suggestGlobalMusic({data:'YWJj',type:'audio/wav'}, 20, DEFAULT_MODEL, async req => {
+  if (++suggestionCalls === 1) return {text:JSON.stringify({suggestions:incomplete})};
+  assert.deepEqual(Object.keys(req.config.responseJsonSchema.properties.suggestions.properties), ['playingStyle']);
+  throw Error('Review unavailable');
+}, '', async () => ({status:'unverified',message:'',summary:'',queries:[],sources:[]}));
+assert.deepEqual(parseGlobalSuggestions(sparse), incomplete);
+assert.equal(suggestionCalls, 2);

@@ -56,3 +56,16 @@ globalThis.fetch=async url=>url==='/api/upload'
   : new Response(JSON.stringify({error:{message:'Provider unavailable'}})+'\n',{headers:{'Content-Type':'application/x-ndjson'}});
 await assert.rejects(annotateAudio(file), /Provider unavailable/);
 console.log('Passed structured HTTP, upload and streaming error messages.');
+
+const events = [
+  {stage:'Reviewing tags for Playing Style', preview:'Original track annotation'},
+  {text:'Repaired track annotation', runId:'one-run'},
+];
+globalThis.fetch = async url => url === '/api/upload'
+  ? Response.json({clientToken:'temporary-token'})
+  : new Response(events.map(event => JSON.stringify(event) + '\n').join(''), {headers:{'Content-Type':'application/x-ndjson'}});
+const previews = [];
+const completed = await annotateAudioSwarm(file, {onPreview: text => previews.push(text)});
+assert.deepEqual(previews, ['Original track annotation']);
+assert.equal(completed.text, 'Repaired track annotation');
+assert.equal(completed.runId, 'one-run');
