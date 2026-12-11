@@ -1,3 +1,4 @@
+import { RunHistory } from './components/RunHistory';
 import { vocalInstrumentTags } from '../shared/vocalParts';
 import { AdminPaidModelControl } from './components/AdminPaidModelControl';
 import { SwarmEvolutionPanel } from './components/SwarmEvolutionPanel';
@@ -196,7 +197,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     try { localStorage.setItem('aces_music_swarm_mode', mode); } catch {}
   }, []);
   const [view, setView] = useState<'workspace' | 'guidelines' | 'archive'>('workspace');
-  const [archive, setArchive] = useState<Array<{id: string; name: string; text: string; date: string; audioPath?: string; expiresAt?: number; sourceUrl?: string; duration?: number}>>(() => {
+  const [archive, setArchive] = useState<Array<{id: string; name: string; text: string; date: string; runId?: string | null; audioPath?: string; expiresAt?: number; sourceUrl?: string; duration?: number}>>(() => {
     try { return JSON.parse(localStorage.getItem('aces_music_archive_v1') || '[]'); } catch { return []; }
   });
   useEffect(() => {
@@ -265,10 +266,11 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   const [rightsConfirmed,setRightsConfirmed]=useState(()=>{try{return sessionStorage.getItem('aces_spotify_rights')==='1';}catch{return false;}});useEffect(()=>{try{if(rightsConfirmed)sessionStorage.setItem('aces_spotify_rights','1');else sessionStorage.removeItem('aces_spotify_rights');}catch{}},[rightsConfirmed]);
   const deletedAudioPaths=useRef(new Set<string>());
   const currentArchiveId = useRef<string | null>(null);
-  const saveAnnotation = useCallback((text: string, audioFile: File | null, audioDuration: number, existingId?: string | null) => {
+  const saveAnnotation = useCallback((text: string, audioFile: File | null, audioDuration: number, existingId?: string | null, runId?: string | null) => {
     const id = existingId || currentArchiveId.current || crypto.randomUUID();
     currentArchiveId.current = id;
-    const entry = {id, name: audioFile?.name || 'Untitled annotation', text, date: new Date().toISOString(), duration:audioDuration, audioPath:importedSource.current?.path, expiresAt:importedSource.current?.expiresAt, sourceUrl:importedSource.current?.sourceUrl};
+    const previous = archive.find(item => item.id === id);
+    const entry = {id, runId: runId === undefined ? previous?.runId : runId, name: audioFile?.name || previous?.name || 'Untitled annotation', text, date: new Date().toISOString(), duration:audioDuration, audioPath:importedSource.current?.path, expiresAt:importedSource.current?.expiresAt, sourceUrl:importedSource.current?.sourceUrl};
     const next = [entry, ...archive.filter(item => item.id !== id && (item.text !== IMPORTED_TRACK_NOTE || !deletedAudioPaths.current.has(item.audioPath || '')))
       .map(item=>deletedAudioPaths.current.has(item.audioPath||'')?{...item,audioPath:undefined}:item)].slice(0, 30);
     try { localStorage.setItem('aces_music_archive_v1', JSON.stringify(next)); setArchive(next); }
@@ -729,7 +731,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
           deletedAudioPaths.current.add(savedPath);
         }catch{setError('Annotation completed, but stored audio cleanup failed. Analyze again to retry cleanup.');}
       }
-      saveAnnotation(annotation, file, duration, currentArchiveId.current);
+      saveAnnotation(annotation, file, duration, currentArchiveId.current, swarmRes.runId);
       parseSections(annotation);
       playNotificationSound();
     } catch (err) {
@@ -741,7 +743,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         setCurrentRunId(null);
         setSwarmMeta(null);
         setRevisionHistory([{ id: `rev-${Date.now()}-draft`, label: 'Recovered AI Draft', timestamp: Date.now(), text: receivedDraft }]);
-        saveAnnotation(receivedDraft, file, duration, currentArchiveId.current);
+        saveAnnotation(receivedDraft, file, duration, currentArchiveId.current, null);
         setHumanizationNotice('Draft recovered. Tag review did not finish.');
       } else {
         setError(err instanceof Error ? err.message : "Analysis failed. Please try again.");
@@ -813,6 +815,8 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         importedSource.current = { path: item.audioPath, sourceUrl: item.sourceUrl || '', expiresAt: audio.expiresAt };
       }
       else {audioRef.current?.pause();setFile(null);setAudioUrl(null);importedSource.current=null;setDuration(item.duration||0);setSections([]);}
+      currentArchiveId.current = item.id;
+      setCurrentRunId(item.runId ?? null);
       if (item.text === IMPORTED_TRACK_NOTE) {
         setResult(null);
         setSections([]);
@@ -952,7 +956,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         isGold: markAsGold,
       });
       setFinalizedResult(finalized);
-      saveAnnotation(result, file, duration);
+      saveAnnotation(result, file, duration, currentArchiveId.current, currentRunId);
       playNotificationSound();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not finalize annotation.");
@@ -1893,7 +1897,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       {view === 'workspace' && serviceReady === false && !activeMode.requiresNeonKey && <p className="service-notice">Standard analysis is unavailable. Ask the project owner to check the studio analysis service.</p>}
       {error && (view !== 'workspace' || manualMode) && <div role="alert" className="error-notice">{error}</div>}
       {view === "guidelines" && <AnnotationGuidelines onOpenStudio={() => setView("workspace")} />}
-      {view === 'archive' && <SectionContainer className="document-view"><p className="eyebrow"></p><h2>Saved annotations</h2><p>Annotations are saved in this browser. Unannotated imports expire after 24 hours. Successful analysis removes the stored audio and keeps the annotation.</p>
+      {view === 'archive' && <SectionContainer className="document-view"><RunHistory admin={isAdmin} /><h2>Saved annotations</h2><p>Annotations are saved in this browser. Unannotated imports expire after 24 hours. Successful analysis removes the stored audio and keeps the annotation.</p>
         <div className="library-search-bar" role="search">
           <Search size={16} className="text-dim" aria-hidden="true" />
           <input
@@ -1942,7 +1946,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                         Edit rate: {(run.editDistanceRatio * 100).toFixed(0)}%
                       </span>
                     </div>
-                    <p>{new Date(run.createdAt).toLocaleString()}</p>
+                    <p>{new Date(run.createdAt).toLocaleString()}{isAdmin && ` · Finalized by ${run.finalizedBy || "Not recorded"}`}</p>
                     {run.genreTags.length > 0 && (
                       <p className="field-hint">{run.genreTags.join(' · ')}</p>
                     )}
@@ -2038,8 +2042,15 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
           audio.play().catch(() => setError("Playback could not start. Try another audio file."));
         }}
         onBusy={setIsProcessing}
-        onComplete={text => {
-          applyWordingResult(text);
+        onComplete={(text, runId) => {
+          setCurrentRunId(runId);
+          setInitialAiDraft(text);
+          setSwarmMeta(null);
+          setResult(text);
+          setFinalizedResult(null);
+          parseSections(text);
+          setRevisionHistory([{id: crypto.randomUUID(), label: 'Manual annotation', timestamp: Date.now(), text}]);
+          saveAnnotation(text, file, duration, currentArchiveId.current, runId);
           setIsEditing(true);
           setEditTab('form');
           setManualMode(false);

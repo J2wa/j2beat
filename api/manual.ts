@@ -1,7 +1,8 @@
+import { recordAnnotation } from '../server/recordAnnotation.js';
 import { INPUT_LANGUAGE_RULES } from '../shared/inputLanguage.js';
 import { geminiApiKeys, geminiKeyContext } from '../server/apiKeys.js';
 import { modelAccess } from '../server/modelAccess.js';
-import { requireSession } from '../server/auth.js';
+import { requireSession, session } from '../server/auth.js';
 import { AnalysisError, generateWithFallback } from '../server/providers.js';
 import { DEFAULT_MODEL, GEMINI_FLASH_LITE_MODEL, isModelId } from '../shared/models.js';
 import { MANUAL_MODE_PROMPT } from '../shared/manualMode.js';
@@ -24,7 +25,9 @@ export default async function handler(req:any,res:any) {
  const suppliedTheme = /^Lyrical themes:[ \t]*([\s\S]*)$/im.exec(globalFields)?.[1].trim();
  const identity = songFields.match(/^[ \t]*(?:Title|Artist|Version):[ \t]*\S[^\r\n]*/gim) ?? [];
  const clues = [songHint && `Filename clue: ${songHint}`, ...identity].filter(Boolean).join('\n');
- const annotated = await geminiKeyContext.run(access.geminiKey, async () => {
+ const seconds = Number(req.body.audioDuration);
+ const duration = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+ const payload = await recordAnnotation(session(req)!.name, songHint, duration, 'manual', () => geminiKeyContext.run(access.geminiKey, async () => {
    const deadline = Date.now() + 170000;
    const research = await researchSong({model: geminiApiKeys().length ? GEMINI_FLASH_LITE_MODEL : model,
      contents: [{parts: [{text: clues}]}]}, {instrumental, suppliedTheme}, Date.now() + 25000);
@@ -36,7 +39,7 @@ export default async function handler(req:any,res:any) {
      instrumental, heard: { lyrics: suppliedTheme }, research, allowDraftWithoutEvidence: false,
    });
    return completeGlobalMatrix(finishGeneratedAnnotation(completed), {model, deadline, research, evidence: text});
- });
- return res.status(200).json({text:annotated});
+ }));
+ return res.status(200).json(payload);
  }catch(error){if (error instanceof AnalysisError) return res.status(error.status).json({error:error.message}); return res.status(502).json({error:'Writing failed. Your input sheet is unchanged. Please retry.'});}
 }

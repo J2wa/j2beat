@@ -1,3 +1,4 @@
+import { recordModelUsage } from './runUsage.js';
 import { geminiKeysForModel } from './apiKeys.js';
 import { MELODY_PRIORITY } from '../shared/melody.js';
 import { reportProgress } from './progress.js';
@@ -261,7 +262,6 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
     }
     operation = 'generation';
     const result=await ai.models.generateContent({...request,model,contents:finalContents,config});
-    if(result.candidates?.[0]?.finishReason !== 'STOP')throw new Error('Incomplete output');
     text=result.text;
     const meta = (result as any)?.usageMetadata;
     if (meta) {
@@ -271,13 +271,14 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
         outputTokens: Number(meta.candidatesTokenCount ?? 0) + Number(meta.thoughtsTokenCount ?? 0),
       };
     }
+    recordModelUsage(model, usage);
+    if(result.candidates?.[0]?.finishReason !== 'STOP')throw new Error('Incomplete output');
    } else {
     const content=request.contents.flatMap((c:any)=>c.parts.map((p:any)=>p.text?{type:'text',text:p.text}:{type:'input_audio',input_audio:{data:p.inlineData.data,format:({'audio/mpeg':'mp3','audio/x-wav':'wav','audio/wave':'wav','audio/x-aiff':'aiff'} as Record<string,string>)[p.inlineData.mimeType] || p.inlineData.mimeType.split('/')[1]}}));
     const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',signal:AbortSignal.timeout(timeout()),headers:{Authorization:`Bearer ${process.env.OPENROUTER_API_KEY}`,'Content-Type':'application/json','X-Title':'ACES Music'},body:JSON.stringify({model,messages:[{role:'system',content:system},{role:'user',content}],temperature:0.2,...(model === NEMOTRON_MODEL ? {max_tokens:8192,reasoning:{enabled:false}} : {})})});
     if(!response.ok)throw Object.assign(new Error('Provider request failed'), {status:response.status});
     const result=await response.json();
     if(result.error)throw Object.assign(new Error('Provider returned an error'),{status:Number(result.error.code)||502});
-    if(result.choices?.[0]?.finish_reason==='length')throw new Error('Truncated output');
     text=result.choices?.[0]?.message?.content;
     if (result.usage) {
       usage = {
@@ -286,6 +287,8 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
         outputTokens: Number(result.usage.completion_tokens ?? 0),
       };
     }
+    recordModelUsage(model, usage, result.usage?.cost);
+    if(result.choices?.[0]?.finish_reason==='length')throw new Error('Truncated output');
    }
    if(typeof text!=='string'||!text.trim())throw new Error('Empty output');
    return {text, usage, modelUsed: model};

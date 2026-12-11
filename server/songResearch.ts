@@ -1,3 +1,4 @@
+import { recordModelUsage } from './runUsage.js';
 import { geminiKeysForModel } from './apiKeys.js';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { DEFAULT_MODEL, GEMINI_NEON_MODEL, NEMOTRON_MODEL } from '../shared/models.js';
@@ -129,6 +130,7 @@ export async function researchSongWithUsage(
             outputTokens: Number(meta.candidatesTokenCount ?? 0) + Number(meta.thoughtsTokenCount ?? 0),
           }
         : zeroUsage;
+      recordModelUsage(model, meta ? usage : undefined);
       const attempt = { report: result, usage, modelUsed: model };
       if (result.status === 'grounded') return attempt;
       if (result.status === 'unverified' && (result.queries.length || result.sources.length || result.searchEntryPoint)) {
