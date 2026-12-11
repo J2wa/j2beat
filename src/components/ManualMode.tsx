@@ -6,7 +6,7 @@ import { OUTRO_LABEL, SECTION_GROUPS, SECTION_TYPES } from '../../shared/annotat
 import { TEMPO_BUCKETS } from '../../shared/goldenAnnotation';
 import { mergeSplitMarks, displayTimestamp, timestampSeconds } from '../../shared/manualSegments';
 import { splitResearch, researchAsMarkdown } from '../../shared/research';
-import { annotateAudioRun, suggestAudio, suggestGlobalAudio } from '../services/geminiService';
+import { annotateAudioRun, AnnotationGenerationError, suggestAudio, suggestGlobalAudio } from '../services/geminiService';
 import { automaticallyHumanize } from '../services/humanizerService';
 import type { ModelId, StudioMode } from '../../shared/models';
 import { parseAnnotation } from '../utils/annotationForm';
@@ -25,7 +25,7 @@ const INSTRUCTIONS = [
   'Listen through once. Mark each meaningful change, then choose a type for the sections you found.',
   'Work through one section at a time. Name the instruments you recognize and describe what they do.',
   'Short notes are enough. Skip anything you cannot hear and come back to it during review.',
-  'Read the draft against the recording. If something is missing or inaccurate, fix your notes and write it up again.',
+  'Read the draft against the recording. Fix missing or inaccurate details in the editor before finalizing.',
 ];
 
 type Props = {
@@ -42,7 +42,11 @@ type Props = {
   renderPlayer: (sectionStarts: number[], canMark: boolean) => ReactNode;
   onSeek: (time: number) => void;
   onPlaySection: (start: number, end: number) => void;
-  onComplete: (text: string, runId: string | null) => void;
+  needsFinalization: boolean;
+  beforeGenerate: () => boolean;
+  onDraftReady: (text: string, runId: string | null, draftId?: string) => void;
+  onGenerationBlocked: (cause: unknown) => Promise<boolean>;
+  onComplete: () => void;
   onBusy: (busy: boolean) => void;
 };
 
@@ -67,7 +71,7 @@ function reviewText(text: string) {
     : part);
 }
 
-export function ManualMode({active, modePicker, swarmMode, listeningModel, writingModel, marksRequest, playerMarks, file, duration, currentTime, renderPlayer, onSeek, onPlaySection, onComplete, onBusy}: Props) {
+export function ManualMode({active, modePicker, swarmMode, listeningModel, writingModel, marksRequest, playerMarks, file, duration, currentTime, renderPlayer, onSeek, onPlaySection, needsFinalization, beforeGenerate, onDraftReady, onGenerationBlocked, onComplete, onBusy}: Props) {
   const [sheet, setSheet] = useState(loadSheet);
   const {rows, notes, tags, song} = sheet;
   const starts = useMemo(() => rows.map(row => timestampSeconds(row.start)), [rows]);
@@ -82,7 +86,7 @@ export function ManualMode({active, modePicker, swarmMode, listeningModel, writi
   const [error, setError] = useState('');
   const [stored, setStored] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
-  const [draft, setDraft] = useState<{text: string; runId: string | null; sheet: ManualSheet; track: File; useAudio: boolean}>();
+  const [draft, setDraft] = useState<{text: string; sheet: ManualSheet; track: File; useAudio: boolean}>();
   const [suggestions, setSuggestions] = useState<{kind: 'splits' | 'instruments'; sections: MusicSuggestion[]}>();
   const [techniquesOpen, setTechniquesOpen] = useState(false);
   const [globalSuggestions, setGlobalSuggestions] = useState<{track: File; duration: number; model: ModelId; values: GlobalSuggestions}>();
@@ -240,7 +244,7 @@ export function ManualMode({active, modePicker, swarmMode, listeningModel, writi
   }
 
   async function writeUp() {
-    if (!file || !swarmMode || busy || timingError) return;
+    if (busy || !beforeGenerate() || !file || !swarmMode || timingError) return;
     setBusy(true);
     onBusy(true);
     setStage(useAudio ? 'Preparing audio' : 'Writing from your notes');
@@ -250,10 +254,12 @@ export function ManualMode({active, modePicker, swarmMode, listeningModel, writi
       const input = buildManualInput(sheet, duration);
       let text: string;
       let runId: string | null;
+      let draftId: string | undefined;
       if (useAudio) {
         const guidance = 'Use the supplied section starts and labels. Verify audible observations against the recording. For Lyrical Evocation, use verified song research where needed. Mark other unresolved details [NEEDS INPUT: reason].\n\n' + input;
         const annotation = await annotateAudioRun(file, true, true, guidance, duration, writingModel, swarmMode);
         runId = annotation.runId;
+        draftId = annotation.draftId;
         setStage('Finishing wording');
         text = (await automaticallyHumanize(annotation.text, writingModel)).text;
       } else {
@@ -264,16 +270,23 @@ export function ManualMode({active, modePicker, swarmMode, listeningModel, writi
           signal: AbortSignal.timeout(125000),
         });
         const result = await response.json();
-        if (!response.ok || typeof result.text !== 'string' || !result.text.trim()) throw Error(result.error || 'The write-up failed. Your notes are saved.');
+        if (!response.ok || typeof result.text !== 'string' || !result.text.trim()) {
+          throw new AnnotationGenerationError(result.error || 'The write-up failed. Your notes are saved.', result.code);
+        }
         text = result.text;
         runId = result.runId ?? null;
+        draftId = result.draftId;
       }
       if (currentFile.current !== file) return;
-      setDraft({text: prepareManualDraft(text, sheet, useAudio), sheet, track: file, useAudio, runId});
+      const prepared = prepareManualDraft(text, sheet, useAudio);
+      setDraft({text: prepared, sheet, track: file, useAudio});
+      onDraftReady(prepared, runId, draftId);
       setConfirmed(false);
       goTo(3);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'The write-up failed. Your notes are saved.');
+      if (!await onGenerationBlocked(cause)) {
+        setError(cause instanceof Error ? cause.message : 'The write-up failed. Your notes are saved.');
+      }
     } finally {
       setBusy(false);
       onBusy(false);
@@ -662,14 +675,14 @@ export function ManualMode({active, modePicker, swarmMode, listeningModel, writi
 
             {step === 3 && draft && review && (
               <div className="guide-stack guide-review">
-                {stale && <p className="guide-banner guide-warning">Your notes changed after this write-up. Write it up again to use the updated notes.</p>}
+                {stale && <p className="guide-banner guide-warning">Your notes changed after this write-up. Open the draft in the editor to apply your changes.</p>}
                 {!stale && gaps.length > 0 && (
                   <section className="guide-card guide-gap-card">
                     <h3>{gaps.length} {gaps.length === 1 ? 'thing' : 'things'} to fix before you can copy</h3>
                     <ol>{gaps.map((gap, index) => <li className="guide-inline" key={index}><span>{gap.message}</span><button type="button" className="aces-button" onClick={() => fixGap(gap)}>Fix this</button></li>)}</ol>
                   </section>
                 )}
-                <div className="guide-actions"><button type="button" className="aces-button" disabled={!swarmMode || !!timingError} onClick={() => void writeUp()}>Write up again</button>{!stale && gaps.length > 0 && <span>Use this after fixing your notes.</span>}</div>
+                <div className="guide-actions"><button type="button" className="aces-button" disabled={!needsFinalization && (!swarmMode || !!timingError)} onClick={() => void writeUp()}>Write up again</button></div>
                 <h3>Sections</h3>
                 {review.sections.map((section, index) => (
                   <article className="guide-card guide-write-up" key={index}>
@@ -700,7 +713,7 @@ export function ManualMode({active, modePicker, swarmMode, listeningModel, writi
                   <div className="guide-actions">
                     <button type="button" className="aces-button aces-button--primary" disabled={!exportReady} onClick={() => void copyDraft()}>Copy the annotation</button>
                     <button type="button" className="aces-button" disabled={!exportReady} onClick={() => void downloadPDF()}>Download PDF</button>
-                    <button type="button" className="aces-button" disabled={!exportReady} onClick={() => onComplete(draft.text, draft.runId)}>Open in editor</button>
+                    <button type="button" className="aces-button" onClick={onComplete}>Open in editor</button>
                   </div>
                   {!exportReady && <p>Copy and PDF unlock when the missing items are resolved and you confirm your listening check.</p>}
                   {!exportReady && <button type="button" className="aces-button aces-button--text guide-draft-copy" onClick={() => void copyDraft(true)}>Copy an unfinished draft with the Missing notes</button>}
@@ -715,7 +728,7 @@ export function ManualMode({active, modePicker, swarmMode, listeningModel, writi
                   : step === 1 ? `${rows.filter(row => row.instruments.trim() && row.parts.trim()).length} of ${rows.length} sections described`
                   : unanswered.length ? `${unanswered.length} unanswered. ${useAudio ? 'AI will check audible gaps.' : 'Review will mark them Missing.'}` : 'All questions answered'}
               </span>
-              <button type="button" className="aces-button aces-button--primary" disabled={!!timingError || (step === 2 && !swarmMode)} onClick={() => {
+              <button type="button" className="aces-button aces-button--primary" disabled={!(step === 2 && needsFinalization) && (!!timingError || (step === 2 && !swarmMode))} onClick={() => {
                 if (step === 0) goTo(1, 0);
                 else if (step === 1) currentIndex < rows.length - 1 ? goTo(1, currentIndex + 1) : goTo(2);
                 else void writeUp();

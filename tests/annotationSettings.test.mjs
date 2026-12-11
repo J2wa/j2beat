@@ -3,10 +3,20 @@ import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import {sessionCookie} from '../server/auth.ts';
 import {setPaidModelPolicy} from '../server/paidModelPolicy.ts';
+import {setSupabaseClientForTests} from '../server/supabase.ts';
+import manualHandler from '../api/manual.ts';
+import runsHandler from '../api/runs.ts';
 process.env.USER_PASSWORD='test-settings-password';
 process.env.GEMINI_API_KEY='test-settings-key';
 let calls=[];
-globalThis.settingsMock={annotateAudio:async(...args)=>{calls.push(['annotate',...args]);return 'draft';},refineAnnotation:async(...args)=>{calls.push(['refine',...args]);return 'revised';},suggestGlobalMusic:async(...args)=>{calls.push(['suggest-global',...args]);return '{"suggestions":{}}';}};
+const providerStarted = Promise.withResolvers();
+const providerFinished = Promise.withResolvers();
+globalThis.settingsMock={annotateAudio:async(...args)=>{
+ calls.push(['annotate',...args]);
+ providerStarted.resolve();
+ await providerFinished.promise;
+ return 'draft';
+},refineAnnotation:async(...args)=>{calls.push(['refine',...args]);return 'revised';},suggestGlobalMusic:async(...args)=>{calls.push(['suggest-global',...args]);return '{"suggestions":{}}';}};
 const file=new URL('../api/annotate.ts',import.meta.url);
 const source=readFileSync(file,'utf8')
  .replace("import { annotateAudio, refineAnnotation } from '../server/annotation.js';",'const {annotateAudio,refineAnnotation}=globalThis.settingsMock;')
@@ -17,9 +27,58 @@ const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext
 const {default:handler}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
 const headers={cookie:sessionCookie('Tester').split(';')[0],host:'localhost'};
 const body={action:'annotate',audio:{data:'YQ==',type:'audio/wav'},audioDuration:45,isSimplified:true,isHighAccuracy:true,creativeGuidance:'Check shaker entry',model:'gemini-2.5-flash',songHint:'Song.wav'};
-async function invoke(body){const res={statusCode:200,setHeader(){},status(n){this.statusCode=n;return this;},json(data){this.body=data;return this;}};await handler({method:'POST',headers,body},res);return res;}
-assert.equal((await invoke(body)).statusCode,200);
+async function request(endpoint, options) {
+ const res = {statusCode:200,setHeader(){},status(n){this.statusCode=n;return this;},json(data){this.body=data;return this;}};
+ await endpoint({method:'POST',headers,...options},res);
+ return res;
+}
+const invoke = body => request(handler, {body});
+const draftStatus = headers => request(runsHandler, {method:'GET',query:{view:'pending'},headers});
+const generating = invoke(body);
+await providerStarted.promise;
+assert.equal((await invoke(body)).body.code,'ANNOTATION_GENERATING');
+providerFinished.resolve();
+const firstDraft = await generating;
+assert.equal(firstDraft.statusCode,200);
 assert.deepEqual(calls[0],['annotate',body.audio,true,true,'Check shaker entry',45,'gemini-2.5-flash','Song.wav']);
+assert.equal((await draftStatus(headers)).body.pending.id,firstDraft.body.draftId);
+assert.equal((await draftStatus({...headers,cookie:sessionCookie('Other account').split(';')[0]})).body.pending,null);
+assert.equal((await invoke(body)).body.code,'ANNOTATION_PENDING');
+assert.equal((await request(manualHandler,{body:{text:'Manual annotation input'}})).body.code,'ANNOTATION_PENDING');
+assert.equal(calls.length,1);
+
+const submission = {action:'finalize',draftId:firstDraft.body.draftId,finalText:'Reviewed annotation'};
+delete process.env.GEMINI_API_KEY; // Exercise persistence without making an embedding provider request.
+let stored = false;
+let failSave = true;
+setSupabaseClientForTests({from(table) {
+ assert.equal(table,'final_annotations');
+ return {
+  upsert(payload, {onConflict}) {
+   assert.equal(onConflict,'id');
+   assert.equal(payload.id,firstDraft.body.draftId);
+   assert.equal(payload.final_output,submission.finalText);
+   return this;
+  },
+  select() { return this; },
+  single() {
+   if (failSave) return {error:{message:'Database unavailable'}};
+   stored = true;
+   return {data:{id:firstDraft.body.draftId}};
+  },
+ };
+}});
+try {
+ assert.equal((await request(runsHandler,{body:submission})).statusCode,502);
+ assert.equal((await draftStatus(headers)).body.pending.id,firstDraft.body.draftId);
+ failSave = false;
+ assert.equal((await request(runsHandler,{body:submission})).body.finalId,firstDraft.body.draftId);
+ assert.ok(stored);
+ assert.equal((await draftStatus(headers)).body.pending,null);
+} finally {
+ setSupabaseClientForTests(undefined);
+ process.env.GEMINI_API_KEY='test-settings-key';
+}
 // Cached clients may still send either valid or unknown profile names. They are
 // deliberately ignored; they cannot re-enable profile-specific writing.
 assert.equal((await invoke({...body,activeProfile:'VOCAL',annotationProfile:'brief'})).statusCode,200);

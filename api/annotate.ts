@@ -1,4 +1,5 @@
 import { withAdminGeminiKey } from '../server/adminGeminiKeys.js';
+import { AnnotationDraftError, beginAnnotation, keepAnnotationDraft, releaseAnnotation } from '../server/annotationDraft.js';
 import { recordAnnotation } from '../server/recordAnnotation.js';
 import { DIRECT_UPLOAD_AUDIO_PATH } from '../shared/importExpiry.js';
 import { suggestGlobalMusic, suggestMusic } from '../server/musicSuggestions.js';
@@ -70,20 +71,34 @@ async function handler(req: any, res: any) {
  if (typeof b.audioDuration !== 'number' || !Number.isFinite(b.audioDuration) || b.audioDuration < 0) return res.status(400).json({error:'Invalid analysis settings.'});
  if (b.action === 'suggest-global' && b.audioDuration < 1) return res.status(400).json({error:'Load a track with a measured duration to suggest whole-song answers.'});
  if(b.action==='suggest' && (!(b.audioDuration>1) || (b.suggestionStarts!==undefined && (!Array.isArray(b.suggestionStarts)||!b.suggestionStarts.length||b.suggestionStarts.length>200||b.suggestionStarts.some((n:any,i:number)=>typeof n!=='number'||!Number.isFinite(n)||n<0||n>=Math.floor(b.audioDuration)||(i>0&&n<=b.suggestionStarts[i-1]))))))return res.status(400).json({error:'Provide valid section starts and audio duration.'});
+ const account = session(req)!.name;
+ let claim: Awaited<ReturnType<typeof beginAnnotation>> | undefined;
+ if (b.action === 'annotate' || isSwarmAction) {
+  try {
+   claim = await beginAnnotation(account);
+  } catch (error) {
+   if (error instanceof AnnotationDraftError) return res.status(error.status).json({code: error.code, error: error.message});
+   throw error;
+  }
+ }
+ const trackName = b.songHint || 'Untitled annotation';
+ let latestPreview = '';
  const streaming = req.headers.accept === 'application/x-ndjson';
  const emit = (event:any) => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event)+'\n'); };
  if(streaming) { res.setHeader('Content-Type','application/x-ndjson'); res.setHeader('X-Accel-Buffering','no'); res.flushHeaders(); emit({stage:'Preparing AI analysis'}); }
  try {
    const args = [b.audio, !!b.isSimplified, !!b.isHighAccuracy, b.creativeGuidance || '', b.audioDuration, requestedModel, b.songHint || ''] as const;
-   const payload = await geminiKeyContext.run(access.geminiKey, () => progressContext.run((stage, preview) => {if(streaming) emit({stage, preview});}, async () => {
-    const legacy = () => recordAnnotation(session(req)!.name, b.songHint || '', b.audioDuration, 'legacy', () => annotateAudio(...args));
+   const payload = await geminiKeyContext.run(access.geminiKey, () => progressContext.run((stage, preview) => {
+    if (claim && preview) latestPreview = preview;
+    if (streaming) emit({stage, preview});
+   }, async () => {
+    const legacy = () => recordAnnotation(account, b.songHint || '', b.audioDuration, 'legacy', () => annotateAudio(...args));
     switch (b.action) {
      case 'suggest': return { text: await suggestMusic(b.audio,b.audioDuration,requestedModel,b.suggestionStarts) };
      case 'suggest-global': return { text: await suggestGlobalMusic(b.audio,b.audioDuration,requestedModel,undefined,b.songHint) };
      case 'refine': return { text: await refineAnnotation(b.audio,b.previousResult,b.feedback,...args.slice(1) as [boolean,boolean,string,number,ModelId,string], ...(b.preserveSectionStarts === true ? [true] as const : [])) };
      case 'swarm-annotate': {
       if (resolvedSwarmMode === 'legacy') return legacy();
-      const currentUser = session(req)?.name ?? null;
       return runSwarmAnnotation({
        audio: b.audio,
        duration: b.audioDuration,
@@ -93,15 +108,36 @@ async function handler(req: any, res: any) {
        creativeGuidance: b.creativeGuidance || '',
        songHint: b.songHint || '',
        fingerprint: b.acousticFingerprint && typeof b.acousticFingerprint === 'object' ? b.acousticFingerprint : null,
-       createdBy: currentUser,
+       createdBy: account,
       });
      }
      default: return legacy();
     }
    }));
-   if(streaming) {emit(payload); return res.end();}
-   return res.status(200).json(payload);
- } catch (error) { if(streaming) { emit({error:error instanceof AnalysisError ? error.message+' Your input has been preserved.' : 'AI analysis failed. Your input is preserved. Please retry.'}); return res.end(); } if (error instanceof AnalysisError) return res.status(error.status).json({code:error.code,error:error.message+' Your input has been preserved.'}); return res.status(502).json({error:'The AI provider could not complete the analysis. Please retry, or ask the project owner to check the API key and model availability. Your input has been preserved.'}); }
+   const draft = claim && await keepAnnotationDraft(claim, {
+    text: payload.text, runId: 'runId' in payload ? payload.runId : null, trackName, duration: b.audioDuration,
+   });
+   const result = draft ? {...payload, draftId: draft.id} : payload;
+   if(streaming) {emit(result); return res.end();}
+   return res.status(200).json(result);
+ } catch (error) {
+   if (claim && latestPreview && !(error instanceof AnnotationDraftError)) {
+    const draft = await keepAnnotationDraft(claim, {text: latestPreview, runId: null, trackName, duration: b.audioDuration}).catch(() => null);
+    if (draft) {
+     const recovered = {text: draft.text, runId: null, draftId: draft.id, incomplete: true};
+     if (streaming) { emit(recovered); return res.end(); }
+     return res.status(200).json(recovered);
+    }
+   }
+   if (claim) await releaseAnnotation(claim).catch(() => {});
+   if (error instanceof AnalysisError || error instanceof AnnotationDraftError) {
+    const failure = {code: error.code, error: error instanceof AnalysisError ? error.message + ' Your input has been preserved.' : error.message};
+    if (streaming) { emit(failure); return res.end(); }
+    return res.status(error.status).json(failure);
+   }
+   if (streaming) { emit({error:'AI analysis failed. Your input is preserved. Please retry.'}); return res.end(); }
+   return res.status(502).json({error:'The AI provider could not complete the analysis. Please retry, or ask the project owner to check the API key and model availability. Your input has been preserved.'});
+ }
 }
 
 export default withAdminGeminiKey(handler);

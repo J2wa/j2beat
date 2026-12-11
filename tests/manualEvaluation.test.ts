@@ -69,6 +69,7 @@ const html = renderToStaticMarkup(createElement(ManualMode, {
     return createElement('div', null, 'Guide player');
   },
   onSeek() {}, onPlaySection() {}, onComplete() {}, onBusy() {},
+  needsFinalization: false, beforeGenerate: () => true, onDraftReady() {}, onGenerationBlocked: async () => false,
 }));
 assert.match(html, /Manual evaluation steps/);
 assert.match(html, /Step 1 of 4/);

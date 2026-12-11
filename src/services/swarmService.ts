@@ -1,4 +1,5 @@
 import type { AnnotationDiff } from '../../shared/annotationDiff';
+import type { PendingAnnotation } from '../../shared/annotationDraft';
 import type { AnnotationLintReport } from '../../shared/annotationLint';
 import type { AnnotationSection } from '../../shared/annotationParser';
 import type { ModelId } from '../../shared/models';
@@ -19,6 +20,7 @@ export interface FinalizeRunResult {
 
 export async function finalizeRun(params: {
   runId?: string | null;
+  draftId?: string | null;
   trackName: string;
   audioDuration: number;
   initialText?: string;
@@ -32,6 +34,7 @@ export async function finalizeRun(params: {
     body: JSON.stringify({
       action: 'finalize',
       runId: params.runId,
+      draftId: params.draftId,
       trackName: params.trackName,
       audioDuration: params.audioDuration,
       initialText: params.initialText,
@@ -45,6 +48,13 @@ export async function finalizeRun(params: {
     throw new Error(typeof data.error === 'string' ? data.error : 'Could not save finalized annotation.');
   }
   return data as FinalizeRunResult;
+}
+
+export async function fetchPendingAnnotation(signal?: AbortSignal): Promise<PendingAnnotation | null> {
+  const response = await fetch('/api/runs?view=pending', { signal });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'Could not load the pending annotation.');
+  return data.pending ?? null;
 }
 
 export async function logRevision(params: {
