@@ -1,3 +1,4 @@
+import { withAdminGeminiKey } from '../server/adminGeminiKeys.js';
 import { timingSafeEqual } from 'node:crypto';
 import { requireAdmin } from '../server/auth.js';
 import {
@@ -21,7 +22,7 @@ function isCronAuthorized(req: any): boolean {
   return supplied.length === expected.length && timingSafeEqual(supplied, expected);
 }
 
-export default async function handler(req: any, res: any) {
+async function handler(req: any, res: any) {
   res.setHeader('Cache-Control', 'no-store');
 
   // Support Vercel Cron scheduled invocation on GET or POST with CRON_SECRET.
@@ -88,3 +89,5 @@ export default async function handler(req: any, res: any) {
   res.setHeader('Allow', 'GET, POST, PUT, PATCH');
   return res.status(405).json({ error: 'Unsupported method.' });
 }
+
+export default withAdminGeminiKey(handler, req => req.method === 'POST' && !isCronAuthorized(req));

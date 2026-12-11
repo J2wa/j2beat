@@ -1,6 +1,6 @@
 import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
 import { GEMINI_NEON_MODEL, NEMOTRON_MODEL, type ModelId } from '../shared/models.js';
-import { geminiApiKeys, paidGeminiApiKey } from './apiKeys.js';
+import { adminGeminiKeyContext, geminiApiKeys, paidGeminiApiKey } from './apiKeys.js';
 
 export async function modelAccess(
   req: any,
@@ -17,7 +17,7 @@ export async function modelAccess(
   }
 
   if (model === GEMINI_NEON_MODEL) {
-    const key = req.headers?.[GEMINI_KEY_HEADER];
+    const key = adminGeminiKeyContext.getStore() ? undefined : req.headers?.[GEMINI_KEY_HEADER];
     if (key !== undefined) {
       if (isGeminiKey(key)) return { geminiKey: key };
       res.status(400).json({ error: 'Enter a valid Gemini API key.' });

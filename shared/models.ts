@@ -52,6 +52,14 @@ export const SWARM_MODE_OPTIONS = [
 
 export type StudioMode = typeof SWARM_MODE_OPTIONS[number]['id'];
 
+export type StudioModeChange = { id: StudioMode; enabled: boolean };
+
+export function availableStudioModes(disabledModes: readonly StudioMode[], neonAvailable: boolean) {
+  return SWARM_MODE_OPTIONS.filter(mode =>
+    !disabledModes.includes(mode.id) && (!mode.requiresNeonKey || neonAvailable),
+  );
+}
+
 export function normalizeStudioMode(value: unknown): StudioMode | undefined {
   const mode = normalizeSwarmMode(value);
   return mode === 'legacy' ? undefined : mode;

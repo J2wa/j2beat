@@ -8,7 +8,7 @@ import { mergeSplitMarks, displayTimestamp, timestampSeconds } from '../../share
 import { splitResearch, researchAsMarkdown } from '../../shared/research';
 import { annotateAudioRun, suggestAudio, suggestGlobalAudio } from '../services/geminiService';
 import { automaticallyHumanize } from '../services/humanizerService';
-import type { ModelId } from '../../shared/models';
+import type { ModelId, StudioMode } from '../../shared/models';
 import { parseAnnotation } from '../utils/annotationForm';
 import {
   COMMON_INSTRUMENTS, MOODS, QUESTIONS, QUESTION_GROUPS, GAP_MARKER,
@@ -31,6 +31,7 @@ const INSTRUCTIONS = [
 type Props = {
   active: boolean;
   modePicker: ReactNode;
+  swarmMode?: StudioMode;
   listeningModel: ModelId;
   writingModel: ModelId;
   marksRequest: {id: number; times: number[]};
@@ -66,7 +67,7 @@ function reviewText(text: string) {
     : part);
 }
 
-export function ManualMode({active, modePicker, listeningModel, writingModel, marksRequest, playerMarks, file, duration, currentTime, renderPlayer, onSeek, onPlaySection, onComplete, onBusy}: Props) {
+export function ManualMode({active, modePicker, swarmMode, listeningModel, writingModel, marksRequest, playerMarks, file, duration, currentTime, renderPlayer, onSeek, onPlaySection, onComplete, onBusy}: Props) {
   const [sheet, setSheet] = useState(loadSheet);
   const {rows, notes, tags, song} = sheet;
   const starts = useMemo(() => rows.map(row => timestampSeconds(row.start)), [rows]);
@@ -187,7 +188,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
   }
 
   async function requestSuggestions(kind: 'splits' | 'instruments') {
-    if (!file || busy || trackEnd < 2 || (kind === 'instruments' && timingError)) return;
+    if (!file || !swarmMode || busy || trackEnd < 2 || (kind === 'instruments' && timingError)) return;
     const expectedStarts = kind === 'instruments' ? starts : undefined;
     setBusy(true);
     onBusy(true);
@@ -195,7 +196,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
     setError('');
     setNotice('');
     try {
-      const text = await suggestAudio(file, duration, listeningModel, expectedStarts);
+      const text = await suggestAudio(file, duration, listeningModel, expectedStarts, swarmMode);
       if (currentFile.current === file) setSuggestions({kind, sections: parseMusicSuggestions(text, duration, expectedStarts)});
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Suggestions could not be loaded.');
@@ -206,7 +207,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
   }
 
   async function requestGlobalSuggestion(field: GlobalSuggestionField) {
-    if (!file || trackEnd < 1 || busy) return;
+    if (!file || !swarmMode || trackEnd < 1 || busy) return;
     setGlobalSuggestionField(field);
     setGlobalSuggestionError('');
     if (wholeSongCandidates) return;
@@ -216,7 +217,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
     setError('');
     setNotice('');
     try {
-      const values = parseGlobalSuggestions(await suggestGlobalAudio(file, duration, listeningModel, [sheet.song.title, sheet.song.artist, sheet.song.version].filter(Boolean).join(' — ')));
+      const values = parseGlobalSuggestions(await suggestGlobalAudio(file, duration, listeningModel, [sheet.song.title, sheet.song.artist, sheet.song.version].filter(Boolean).join(' — '), swarmMode));
       if (currentFile.current === file) setGlobalSuggestions({track: file, duration, model: listeningModel, values});
     } catch (cause) {
       if (currentFile.current === file) setGlobalSuggestionError(cause instanceof Error ? cause.message : 'Could not suggest an answer. Please try again.');
@@ -239,7 +240,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
   }
 
   async function writeUp() {
-    if (!file || busy || timingError) return;
+    if (!file || !swarmMode || busy || timingError) return;
     setBusy(true);
     onBusy(true);
     setStage(useAudio ? 'Preparing audio' : 'Writing from your notes');
@@ -251,7 +252,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
       let runId: string | null;
       if (useAudio) {
         const guidance = 'Use the supplied section starts and labels. Verify audible observations against the recording. For Lyrical Evocation, use verified song research where needed. Mark other unresolved details [NEEDS INPUT: reason].\n\n' + input;
-        const annotation = await annotateAudioRun(file, true, true, guidance, duration, writingModel);
+        const annotation = await annotateAudioRun(file, true, true, guidance, duration, writingModel, swarmMode);
         runId = annotation.runId;
         setStage('Finishing wording');
         text = (await automaticallyHumanize(annotation.text, writingModel)).text;
@@ -259,7 +260,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
         const response = await fetch('/api/manual', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({text: input, model: writingModel, songHint: file.name.slice(0, 500), audioDuration: duration}),
+          body: JSON.stringify({text: input, model: writingModel, swarmMode, songHint: file.name.slice(0, 500), audioDuration: duration}),
           signal: AbortSignal.timeout(125000),
         });
         const result = await response.json();
@@ -391,7 +392,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
                 <div className="guide-actions guide-mark-tools">
                   <button type="button" className="aces-button aces-button--primary" disabled={!file || !trackEnd} onClick={() => addMarks([currentTime])}><Flag size={17}/> Mark a section here <kbd>M</kbd></button>
                   {playerMarks.length > 0 && <button type="button" className="aces-button" disabled={!file} onClick={() => addMarks(playerMarks)}>Use player marks</button>}
-                  <button type="button" className="aces-button aces-button--text" disabled={!file || trackEnd < 2} onClick={() => void requestSuggestions('splits')}>Suggest section times</button>
+                  <button type="button" className="aces-button aces-button--text" disabled={!file || !swarmMode || trackEnd < 2} onClick={() => void requestSuggestions('splits')}>Suggest section times</button>
                 </div>
                 <div className="guide-mark-grid">
                   <section className="guide-card">
@@ -477,7 +478,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
                         <button type="button" key={item} className="guide-chip guide-chip-option" onClick={() => addItem(currentIndex, 'instruments', item)}>+ {item}</button>
                       ))}
                     </div>
-                    <button type="button" className="aces-button aces-button--text" disabled={!!timingError} onClick={() => void requestSuggestions('instruments')}>Suggest instruments</button>
+                    <button type="button" className="aces-button aces-button--text" disabled={!swarmMode || !!timingError} onClick={() => void requestSuggestions('instruments')}>Suggest instruments</button>
                   </section>
                   <section className="guide-card">
                     <h3>What is each one doing?</h3>
@@ -611,7 +612,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
                               </label>
                               <input aria-label={`${question.label} tags`} placeholder="Tags, separated by commas (optional)" value={tags[question.key] ?? ''} onChange={event => setSheet(previous => ({...previous, tags: {...previous.tags, [question.key]: event.target.value}}))}/>
                               <div className="guide-actions">
-                                <button type="button" className="aces-button" aria-label={`Suggest ${question.label} with AI`} aria-expanded={open} aria-controls={`guide-ai-${question.key}`} disabled={!file || trackEnd < 1} onClick={() => void requestGlobalSuggestion(question.key)}><Sparkles size={15} aria-hidden="true"/> Suggest with AI</button>
+                                <button type="button" className="aces-button" aria-label={`Suggest ${question.label} with AI`} aria-expanded={open} aria-controls={`guide-ai-${question.key}`} disabled={!file || !swarmMode || trackEnd < 1} onClick={() => void requestGlobalSuggestion(question.key)}><Sparkles size={15} aria-hidden="true"/> Suggest with AI</button>
                                 {question.key === 'instrumentation' && <button type="button" className="aces-button aces-button--text" onClick={() => {
                                   const value = trackInstruments.reduce(addConfirmedInstrument, tags.instrumentation ?? '');
                                   setSheet(previous => ({...previous, tags: {...previous.tags, instrumentation: value}}));
@@ -668,7 +669,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
                     <ol>{gaps.map((gap, index) => <li className="guide-inline" key={index}><span>{gap.message}</span><button type="button" className="aces-button" onClick={() => fixGap(gap)}>Fix this</button></li>)}</ol>
                   </section>
                 )}
-                <div className="guide-actions"><button type="button" className="aces-button" disabled={!!timingError} onClick={() => void writeUp()}>Write up again</button>{!stale && gaps.length > 0 && <span>Use this after fixing your notes.</span>}</div>
+                <div className="guide-actions"><button type="button" className="aces-button" disabled={!swarmMode || !!timingError} onClick={() => void writeUp()}>Write up again</button>{!stale && gaps.length > 0 && <span>Use this after fixing your notes.</span>}</div>
                 <h3>Sections</h3>
                 {review.sections.map((section, index) => (
                   <article className="guide-card guide-write-up" key={index}>
@@ -714,7 +715,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
                   : step === 1 ? `${rows.filter(row => row.instruments.trim() && row.parts.trim()).length} of ${rows.length} sections described`
                   : unanswered.length ? `${unanswered.length} unanswered. ${useAudio ? 'AI will check audible gaps.' : 'Review will mark them Missing.'}` : 'All questions answered'}
               </span>
-              <button type="button" className="aces-button aces-button--primary" disabled={!!timingError} onClick={() => {
+              <button type="button" className="aces-button aces-button--primary" disabled={!!timingError || (step === 2 && !swarmMode)} onClick={() => {
                 if (step === 0) goTo(1, 0);
                 else if (step === 1) currentIndex < rows.length - 1 ? goTo(1, currentIndex + 1) : goTo(2);
                 else void writeUp();

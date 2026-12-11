@@ -1,3 +1,4 @@
+import { withAdminGeminiKey } from '../server/adminGeminiKeys.js';
 import { listRunHistory, readRunCursor } from '../server/runHistory.js';
 import { computeAnnotationDiff } from '../shared/annotationDiff.js';
 import { parseAnnotation } from '../shared/annotationParser.js';
@@ -21,7 +22,7 @@ function splitCleanTags(value?: string): string[] {
   return [...new Set(value.split(',').map(s => s.trim()).filter(s => s && !/^(?:none|n\/a)$/i.test(s)))];
 }
 
-export default async function handler(req: any, res: any) {
+async function handler(req: any, res: any) {
   if (!requireSession(req, res)) return;
   res.setHeader('Cache-Control', 'no-store');
 
@@ -149,3 +150,5 @@ export default async function handler(req: any, res: any) {
     return res.status(502).json({ error: error instanceof Error ? error.message : 'Could not save finalized annotation.' });
   }
 }
+
+export default withAdminGeminiKey(handler, req => req.method === 'POST' && req.body?.action === 'finalize');

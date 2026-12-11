@@ -1,20 +1,23 @@
 import { GoogleGenAI } from '@google/genai';
 import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
-import { GEMINI_NEON_MODEL, normalizeSwarmMode, type SwarmMode } from '../shared/models.js';
+import { GEMINI_NEON_MODEL, normalizeStudioMode, normalizeSwarmMode } from '../shared/models.js';
+import { AdminGeminiKeyError, getAdminGeminiKey, getAdminGeminiKeySettings, updateAdminGeminiKeySettings } from '../server/adminGeminiKeys.js';
 import { geminiApiKeys, paidGeminiApiKey } from '../server/apiKeys.js';
 import { requireAdmin, requireSession, session } from '../server/auth.js';
-import { getPaidModelPolicy, setPaidModelPolicy } from '../server/paidModelPolicy.js';
+import { getPaidModelPolicy, ModePolicyError, setPaidModelPolicy, type PaidModelPolicy } from '../server/paidModelPolicy.js';
 import { isSupabaseConfigured } from '../server/supabase.js';
 
 function buildPaidModelStatus(
   isAdmin: boolean,
-  policy: { swarmMode: SwarmMode; updatedAt?: string; updatedBy?: string },
+  policy: PaidModelPolicy,
+  neonAvailable = Boolean(paidGeminiApiKey()),
 ) {
   const serverKeyConfigured = Boolean(paidGeminiApiKey());
   return {
     serverKeyConfigured,
-    serverNeonAvailable: serverKeyConfigured,
+    serverNeonAvailable: neonAvailable,
     swarmMode: policy.swarmMode,
+    disabledModes: policy.disabledModes,
     ...(isAdmin
       ? {
           updatedAt: policy.updatedAt ?? null,
@@ -24,8 +27,60 @@ function buildPaidModelStatus(
   };
 }
 
+async function checkGeminiKey(apiKey: string) {
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const httpOptions = { timeout: 6000 };
+    try {
+      const model = await ai.models.get({ model: GEMINI_NEON_MODEL, config: { httpOptions } });
+      return Boolean(model.supportedActions?.includes('generateContent'));
+    } catch (error) {
+      const status = Number((error as { status?: number })?.status);
+      if (status !== 403 && status !== 404) throw error;
+      await ai.models.list({ config: { pageSize: 1, httpOptions } });
+      return false;
+    }
+  } catch (error) {
+    const status = Number((error as { status?: number })?.status);
+    if ([400, 401, 403].includes(status)) {
+      throw new AdminGeminiKeyError(400, 'Google rejected this Gemini API key. Check the key and its API permissions in Google AI Studio.');
+    }
+    throw new AdminGeminiKeyError(502, 'Could not check the key with Google. Try again shortly.');
+  }
+}
+
+async function handleAdminGeminiKeys(req: any, res: any) {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+
+  try {
+    if (req.method === 'GET') return res.status(200).json(await getAdminGeminiKeySettings(admin.name));
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'GET, POST');
+      return res.status(405).json({ error: 'Use GET or POST for Gemini key settings.' });
+    }
+    const { action, apiKey, label, activeId } = req.body ?? {};
+    if (action === 'add') {
+      const displayName = typeof label === 'string' ? label.trim() : '';
+      if (!isGeminiKey(apiKey) || !displayName || displayName.length > 64 || displayName.includes(apiKey)) {
+        return res.status(400).json({ error: 'Provide a display name and a valid Gemini API key.' });
+      }
+      const neon = await checkGeminiKey(apiKey);
+      return res.status(200).json(await updateAdminGeminiKeySettings(admin.name, { add: { key: apiKey, label: displayName, neon } }));
+    }
+    if (action === 'select' && (activeId === null || typeof activeId === 'string')) {
+      return res.status(200).json(await updateAdminGeminiKeySettings(admin.name, { activeId }));
+    }
+    return res.status(400).json({ error: 'Choose a key or provide a new Gemini key to save.' });
+  } catch (error) {
+    if (error instanceof AdminGeminiKeyError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
+}
+
 export default async function handler(req: any, res: any) {
   res.setHeader('Cache-Control', 'no-store');
+  if (req.query?.settings === 'gemini-keys') return handleAdminGeminiKeys(req, res);
   if (!requireSession(req, res)) return;
 
   if (req.method === 'GET') {
@@ -33,35 +88,46 @@ export default async function handler(req: any, res: any) {
     const openrouter = Boolean(process.env.OPENROUTER_API_KEY);
     const current = session(req);
     const isAdmin = current?.role === 'admin';
-    const policy = await getPaidModelPolicy();
-    return res.status(200).json({
-      ready: gemini || openrouter,
-      providers: { gemini, openrouter },
-      primary: process.env.AI_PRIMARY_PROVIDER === 'openrouter' ? 'openrouter' : 'gemini',
-      role: current?.role || 'user',
-      supabaseConfigured: isSupabaseConfigured(),
-      paidModel: buildPaidModelStatus(isAdmin, policy),
-    });
+    try {
+      const [policy, selected] = await Promise.all([getPaidModelPolicy(), getAdminGeminiKey(req)]);
+      return res.status(200).json({
+        ready: Boolean(selected) || gemini || openrouter,
+        providers: { gemini: Boolean(selected) || gemini, openrouter },
+        primary: process.env.AI_PRIMARY_PROVIDER === 'openrouter' ? 'openrouter' : 'gemini',
+        role: current?.role || 'user',
+        supabaseConfigured: isSupabaseConfigured(),
+        paidModel: buildPaidModelStatus(isAdmin, policy, selected?.neon),
+      });
+    } catch (error) {
+      if (error instanceof AdminGeminiKeyError) return res.status(error.status).json({ error: error.message });
+      return res.status(503).json({ error: 'Could not load the Studio mode settings. Try again shortly.' });
+    }
   }
 
   if (req.method === 'PUT' || req.method === 'PATCH') {
     const admin = requireAdmin(req, res);
     if (!admin) return;
-    const nextMode = normalizeSwarmMode(req.body?.swarmMode);
-    if (!nextMode) {
-      return res.status(400).json({ error: 'Provide swarmMode as a1, a2, b1, or legacy.' });
+    const { swarmMode, modeAvailability } = req.body ?? {};
+    const nextMode = normalizeSwarmMode(swarmMode);
+    const modeId = normalizeStudioMode(modeAvailability?.id);
+    if (modeAvailability === undefined ? !nextMode
+      : swarmMode !== undefined || !modeId || typeof modeAvailability.enabled !== 'boolean') {
+      return res.status(400).json({ error: 'Provide a default swarmMode or a modeAvailability change with a Studio mode ID and boolean enabled value.' });
     }
     try {
       const updated = await setPaidModelPolicy({
         swarmMode: nextMode,
+        modeAvailability: modeId ? { id: modeId, enabled: modeAvailability.enabled } : undefined,
         updatedBy: admin.name,
       });
+      const selected = await getAdminGeminiKey(req).catch(() => undefined);
       return res.status(200).json({
-        paidModel: buildPaidModelStatus(true, updated),
+        paidModel: buildPaidModelStatus(true, updated, selected?.neon),
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof ModePolicyError) return res.status(error.status).json({ error: error.message });
       return res.status(503).json({
-        error: 'Could not save the swarm mode setting. Check Vercel Blob storage configuration and retry.',
+        error: 'Could not save the Studio mode settings. Try again shortly.',
       });
     }
   }
@@ -75,26 +141,9 @@ export default async function handler(req: any, res: any) {
   if (!isGeminiKey(apiKey)) return res.status(400).json({ error: 'Enter a valid Gemini API key.' });
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
-    const httpOptions = { timeout: 6000 };
-    let neon = false;
-    try {
-      const model = await ai.models.get({ model: GEMINI_NEON_MODEL, config: { httpOptions } });
-      neon = Boolean(model.supportedActions?.includes('generateContent'));
-    } catch (error) {
-      const status = Number((error as { status?: number })?.status);
-      if (status !== 403 && status !== 404) throw error;
-      // Check the key separately when the project cannot access Neon.
-      await ai.models.list({ config: { pageSize: 1, httpOptions } });
-    }
-    return res.status(200).json({ neon });
+    return res.status(200).json({ neon: await checkGeminiKey(apiKey) });
   } catch (error) {
-    const status = Number((error as { status?: number })?.status);
-    if ([400, 401, 403].includes(status)) {
-      return res.status(400).json({
-        error: 'Google rejected this Gemini API key. Check the key and its API permissions in Google AI Studio.',
-      });
-    }
-    return res.status(502).json({ error: 'Could not check the key with Google. Try again shortly.' });
+    if (error instanceof AdminGeminiKeyError) return res.status(error.status).json({ error: error.message });
+    throw error;
   }
 }

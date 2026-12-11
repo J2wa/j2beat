@@ -4,9 +4,10 @@ import ts from 'typescript';
 import { GEMINI_KEY_HEADER } from '../shared/geminiKey.ts';
 import { DEFAULT_MODEL, DEFAULT_SWARM_MODE, GEMINI_NEON_MODEL, normalizeStudioMode, SWARM_MODE_OPTIONS } from '../shared/models.ts';
 import { authenticatePassword, session, sessionCookie } from '../server/auth.ts';
-import { geminiApiKeys, paidGeminiApiKey } from '../server/apiKeys.ts';
+import { geminiApiKeys, paidGeminiApiKey, requestPaidGeminiKey } from '../server/apiKeys.ts';
+import { withAdminGeminiKey } from '../server/adminGeminiKeys.ts';
 import { modelAccess } from '../server/modelAccess.ts';
-import { resetPaidModelPolicyForTests } from '../server/paidModelPolicy.ts';
+import { resetPaidModelPolicyForTests, resolveEnabledSwarmMode } from '../server/paidModelPolicy.ts';
 import { updateSwarmMode } from '../src/services/paidGemini.ts';
 
 const key = 'test-personal-key-12345';
@@ -220,6 +221,83 @@ await status(
 );
 assert.equal(invalidModeReply.code, 400);
 
+async function changeAvailability(cookie: string, id: string, enabled: boolean) {
+  const result = reply();
+  await status({ method: 'PATCH', headers: { host: 'localhost', cookie }, body: { modeAvailability: { id, enabled } } }, result);
+  return result;
+}
+
+await updateSwarmMode('a1');
+assert.equal((await changeAvailability(regularCookie, 'a1', false)).code, 403);
+assert.equal((await changeAvailability(adminCookie, 'legacy', false)).code, 400);
+const a1Disabled = await changeAvailability(adminCookie, 'a1', false);
+assert.deepEqual(a1Disabled.data.paidModel.disabledModes, ['a1']);
+assert.equal(a1Disabled.data.paidModel.swarmMode, 'a2');
+assert.equal(await resolveEnabledSwarmMode(undefined, true), 'a2');
+await assert.rejects(resolveEnabledSwarmMode('a1', true), { status: 403 });
+await assert.rejects(resolveEnabledSwarmMode('balanced'), { status: 403 });
+await assert.rejects(updateSwarmMode('a1'), /Enable this mode/);
+await updateSwarmMode('b1');
+assert.deepEqual((await updateSwarmMode('a2')).disabledModes, ['a1']);
+
+const userAvailability = reply();
+await status({ method: 'GET', headers: { host: 'localhost', cookie: regularCookie } }, userAvailability);
+assert.deepEqual(userAvailability.data.paidModel.disabledModes, ['a1']);
+assert.equal(userAvailability.data.paidModel.updatedBy, undefined);
+await changeAvailability(adminCookie, 'a2', false);
+await changeAvailability(adminCookie, 'b1', false);
+await assert.rejects(resolveEnabledSwarmMode(undefined, true), { status: 403 });
+await changeAvailability(adminCookie, 'a1', true);
+assert.equal(await resolveEnabledSwarmMode(undefined, true), 'a1');
+
+async function keySettings(cookie: string, body?: Record<string, unknown>) {
+  const result = reply();
+  await status({
+    method: body ? 'POST' : 'GET',
+    query: { settings: 'gemini-keys' },
+    headers: { host: 'localhost', cookie },
+    body,
+  }, result);
+  assert.ok(!JSON.stringify(result.data).includes(key));
+  return result;
+}
+
+const otherAdmin = sessionCookie('OtherAdmin', undefined, 'admin').split(';')[0];
+assert.equal((await keySettings(regularCookie)).code, 403);
+assert.equal((await keySettings(regularCookie, { action: 'add', label: 'Personal', apiKey: key })).code, 403);
+assert.deepEqual((await keySettings(adminCookie)).data, { activeId: null, defaultConfigured: true, keys: [] });
+errorStatus = 404; // Google's catalog accepts this key without Neon access.
+const added = await keySettings(adminCookie, { action: 'add', label: 'Standard Project', apiKey: key });
+errorStatus = 0;
+assert.equal(added.code, 200);
+assert.equal(added.data.activeId, null);
+const [savedKey] = added.data.keys;
+assert.deepEqual(savedKey, { id: savedKey.id, label: 'Standard Project', neon: false });
+assert.equal((await keySettings(otherAdmin, { action: 'select', activeId: savedKey.id })).code, 400);
+assert.equal((await keySettings(adminCookie, { action: 'select', activeId: savedKey.id })).data.activeId, savedKey.id);
+assert.deepEqual((await keySettings(otherAdmin)).data.keys, []);
+
+const useKey = withAdminGeminiKey(async (req, res) => {
+  await Promise.resolve();
+  return res.status(200).json({ standard: geminiApiKeys()[0], neon: requestPaidGeminiKey(req) });
+});
+async function resolveKey(cookie: string) {
+  const result = reply();
+  await useKey({ method: 'POST', headers: { host: 'localhost', cookie } }, result);
+  return result.data;
+}
+const selectedStatus = reply();
+await status({ method: 'GET', headers: { host: 'localhost', cookie: adminCookie } }, selectedStatus);
+assert.equal(selectedStatus.data.paidModel.serverKeyConfigured, true);
+assert.equal(selectedStatus.data.paidModel.serverNeonAvailable, false);
+assert.deepEqual(await Promise.all([resolveKey(adminCookie), resolveKey(regularCookie), resolveKey(otherAdmin)]), [
+  { standard: key, neon: undefined },
+  { standard: 'server-key', neon: serverPaidKey },
+  { standard: 'server-key', neon: serverPaidKey },
+]);
+await keySettings(adminCookie, { action: 'select', activeId: null });
+assert.deepEqual(await resolveKey(adminCookie), { standard: 'server-key', neon: serverPaidKey });
+
 console.log(
-  'Passed key validation, Neon capability lookup, open Neon access, studio key isolation, and admin A1/A2/B1/Legacy swarm policy checks.',
+  'Passed Studio mode availability, admin-only key management, account-scoped selection, and Vercel defaults.',
 );

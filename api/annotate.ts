@@ -1,19 +1,19 @@
+import { withAdminGeminiKey } from '../server/adminGeminiKeys.js';
 import { recordAnnotation } from '../server/recordAnnotation.js';
 import { DIRECT_UPLOAD_AUDIO_PATH } from '../shared/importExpiry.js';
 import { suggestGlobalMusic, suggestMusic } from '../server/musicSuggestions.js';
-import { geminiApiKeys, geminiKeyContext, paidGeminiApiKey } from '../server/apiKeys.js';
+import { geminiApiKeys, geminiKeyContext, requestPaidGeminiKey } from '../server/apiKeys.js';
 import { modelAccess } from '../server/modelAccess.js';
-import { getPaidModelPolicy } from '../server/paidModelPolicy.js';
+import { ModePolicyError, resolveEnabledSwarmMode } from '../server/paidModelPolicy.js';
 import { progressContext } from '../server/progress.js';
 import { AnalysisError } from '../server/providers.js';
-import { DEFAULT_MODEL, DEFAULT_SWARM_MODE, GEMINI_NEON_MODEL, isModelId, normalizeSwarmMode, type ModelId, type SwarmMode } from '../shared/models.js';
+import { DEFAULT_MODEL, GEMINI_NEON_MODEL, isModelId, type ModelId, type SwarmMode } from '../shared/models.js';
 import { requireSession, session } from '../server/auth.js';
-import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
 import { get, del } from '@vercel/blob';
 import { annotateAudio, refineAnnotation } from '../server/annotation.js';
 import { runSwarmAnnotation } from '../server/swarm/pipeline.js';
 export const config = { maxDuration: 300 };
-export default async function handler(req: any, res: any) {
+async function handler(req: any, res: any) {
  if (!requireSession(req, res)) return;
  res.setHeader('Cache-Control', 'no-store');
  if (req.method !== 'POST') { res.setHeader('Allow','POST'); return res.status(405).json({error:'Use POST for analysis.'}); }
@@ -22,16 +22,21 @@ export default async function handler(req: any, res: any) {
  const requestedModel: ModelId = b?.model ?? DEFAULT_MODEL;
  const isSwarmAction = b?.action === 'swarm-annotate';
  let access: { geminiKey?: string } | undefined;
- let resolvedSwarmMode: SwarmMode = DEFAULT_SWARM_MODE;
+ let resolvedSwarmMode: SwarmMode = 'legacy';
+ if (isSwarmAction || b?.swarmMode !== undefined) {
+  try {
+   resolvedSwarmMode = await resolveEnabledSwarmMode(b.swarmMode, isSwarmAction);
+  } catch (error) {
+   if (error instanceof ModePolicyError) return res.status(error.status).json({error: error.message});
+   throw error;
+  }
+ }
  if (isSwarmAction) {
-  const policy = await getPaidModelPolicy();
-  resolvedSwarmMode = normalizeSwarmMode(b?.swarmMode) ?? policy.swarmMode ?? DEFAULT_SWARM_MODE;
   if (resolvedSwarmMode === 'legacy') {
    access = await modelAccess(req, res, requestedModel);
    if (!access) return;
   } else {
-   const headerKey = req.headers?.[GEMINI_KEY_HEADER];
-   const paidKey = isGeminiKey(headerKey) ? headerKey : paidGeminiApiKey();
+   const paidKey = requestPaidGeminiKey(req);
    if (resolvedSwarmMode === 'b1' && !paidKey) {
     return res.status(403).json({
      error: 'Mode 3 (B1) requires studio setup. Ask the project owner to enable it.',
@@ -98,3 +103,5 @@ export default async function handler(req: any, res: any) {
    return res.status(200).json(payload);
  } catch (error) { if(streaming) { emit({error:error instanceof AnalysisError ? error.message+' Your input has been preserved.' : 'AI analysis failed. Your input is preserved. Please retry.'}); return res.end(); } if (error instanceof AnalysisError) return res.status(error.status).json({code:error.code,error:error.message+' Your input has been preserved.'}); return res.status(502).json({error:'The AI provider could not complete the analysis. Please retry, or ask the project owner to check the API key and model availability. Your input has been preserved.'}); }
 }
+
+export default withAdminGeminiKey(handler);

@@ -1,7 +1,9 @@
+import { withAdminGeminiKey } from '../server/adminGeminiKeys.js';
 import { recordAnnotation } from '../server/recordAnnotation.js';
 import { INPUT_LANGUAGE_RULES } from '../shared/inputLanguage.js';
 import { geminiApiKeys, geminiKeyContext } from '../server/apiKeys.js';
 import { modelAccess } from '../server/modelAccess.js';
+import { ModePolicyError, resolveEnabledSwarmMode } from '../server/paidModelPolicy.js';
 import { requireSession, session } from '../server/auth.js';
 import { AnalysisError, generateWithFallback } from '../server/providers.js';
 import { DEFAULT_MODEL, GEMINI_FLASH_LITE_MODEL, isModelId } from '../shared/models.js';
@@ -11,11 +13,19 @@ import { finishGeneratedAnnotation } from '../shared/globalMatrix.js';
 import { completeLyricalEvocationInDraft } from '../server/lyricalEvocation.js';
 import { researchInstruction, researchSong } from '../server/songResearch.js';
 export const config = {maxDuration:180};
-export default async function handler(req:any,res:any) {
+async function handler(req:any,res:any) {
  if (!requireSession(req,res)) return;
  if(req.method!=='POST'){res.setHeader('Allow','POST');return res.status(405).json({error:'Use POST.'});}
- const {text,model=DEFAULT_MODEL,songHint=''}=req.body||{};
+ const {text,model=DEFAULT_MODEL,songHint='',swarmMode}=req.body||{};
  if(typeof text!=='string'||!text.trim()||text.length>120000||!isModelId(model)||typeof songHint!=='string'||songHint.length>500)return res.status(400).json({error:'Provide a valid input sheet and song clue.'});
+ if (swarmMode !== undefined) {
+   try {
+     await resolveEnabledSwarmMode(swarmMode);
+   } catch (error) {
+     if (error instanceof ModePolicyError) return res.status(error.status).json({error: error.message});
+     throw error;
+   }
+ }
  const access = await modelAccess(req, res, model);
  if (!access) return;
  try {
@@ -43,3 +53,5 @@ export default async function handler(req:any,res:any) {
  return res.status(200).json(payload);
  }catch(error){if (error instanceof AnalysisError) return res.status(error.status).json({error:error.message}); return res.status(502).json({error:'Writing failed. Your input sheet is unchanged. Please retry.'});}
 }
+
+export default withAdminGeminiKey(handler);
