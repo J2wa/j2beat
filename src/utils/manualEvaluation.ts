@@ -112,7 +112,9 @@ export function prepareManualDraft(text: string, sheet: ManualSheet, useAudio: b
       const notes = sheet.notes[question.label];
       const hasNotes = hasLyricalTheme(notes);
       const fromSearch = research?.status === 'grounded' ? research.lyricalTheme : undefined;
-      if (!hasNotes && fromSearch) {
+      if (hasLyricalTheme(globalMetadata.lyrics) && globalTags(globalMetadata.lyricsTags).length >= 2) {
+        globalMetadata.lyricsTags = combinedTags;
+      } else if (!hasNotes && fromSearch) {
         globalMetadata.lyrics = fromSearch;
         globalMetadata.lyricsTags = combinedTags;
       } else if (hasNotes || useAudio && hasLyricalTheme(globalMetadata.lyrics)) {
@@ -124,7 +126,7 @@ export function prepareManualDraft(text: string, sheet: ManualSheet, useAudio: b
       }
     } else {
       globalMetadata[question.tagKey] = combinedTags;
-      if ((!useAudio && !sheet.notes[question.label]?.trim()) || !globalMetadata[question.key]?.trim()) {
+      if ((!useAudio && !sheet.notes[question.label]?.trim() && globalTags(parsed.globalMetadata[question.tagKey]).length < 2) || !globalMetadata[question.key]?.trim()) {
         globalMetadata[question.key] = missing(question.prompt);
       }
     }

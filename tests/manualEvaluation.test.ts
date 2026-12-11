@@ -46,7 +46,7 @@ assert.match(buildManualInput(unavailable, 55), /lyrical evocation tags: \nLyric
 for (const useAudio of [false, true]) {
   const {globalMetadata} = parseAnnotation(prepareManualDraft(generated, unavailable, useAudio));
   assert.equal(globalMetadata.lyrics, 'Lyrics unavailable');
-  assert.equal(globalMetadata.lyricsTags, '');
+  assert.equal(globalMetadata.lyricsTags, 'Lyrics unavailable, Theme unverified');
 }
 const citedTheme = 'The song reflects on leaving home. [1](<https://example.com/story>)';
 const researched = attachResearch(generated, {

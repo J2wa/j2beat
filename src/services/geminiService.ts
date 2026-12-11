@@ -52,11 +52,11 @@ async function requestPayload(audioFile: File, options: Record<string, unknown>)
   }
   progress('Sending audio to server');
   const response = await fetch('/api/annotate', {
-    signal: AbortSignal.timeout(270000),
+    signal: AbortSignal.timeout(300000),
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept:'application/x-ndjson' },
     body: JSON.stringify({ audio, songHint: audioFile.name.slice(0, 500), ...options }),
   }).catch((error) => {
-    if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('AI processing timed out after 4½ minutes. Your input is preserved. Try a shorter clip or switch analysis modes.');
+    if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('AI processing timed out after 5 minutes. Your input is preserved. Try a shorter clip or switch analysis modes.');
     throw new Error('Connection to the analysis server was lost. Check your internet connection and retry.');
   });
   if(response.ok && response.headers.get('content-type')?.includes('application/x-ndjson') && response.body) {
@@ -75,7 +75,7 @@ async function requestPayload(audioFile: File, options: Record<string, unknown>)
         if(done) break;
       }
     } catch(error) {
-      if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('AI processing timed out after 4½ minutes. Try a shorter clip or switch analysis modes.');
+      if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('AI processing timed out after 5 minutes. Try a shorter clip or switch analysis modes.');
       throw error;
     } finally { reader.releaseLock(); }
     if(!result?.text) throw new Error('The connection ended before the annotation finished. Your input is preserved. Please retry.');
@@ -121,6 +121,6 @@ export function suggestAudio(audioFile:File,audioDuration:number,model:ModelId=D
  return request(audioFile,{action:'suggest',audioDuration,model,suggestionStarts});
 }
 
-export function suggestGlobalAudio(audioFile: File, audioDuration: number, model: ModelId = DEFAULT_MODEL) {
- return request(audioFile, {action: 'suggest-global', audioDuration, model, songHint: undefined});
+export function suggestGlobalAudio(audioFile: File, audioDuration: number, model: ModelId = DEFAULT_MODEL, identity = '') {
+ return request(audioFile, {action: 'suggest-global', audioDuration, model, songHint: [identity, audioFile.name].filter(Boolean).join(' — ').slice(0, 500)});
 }

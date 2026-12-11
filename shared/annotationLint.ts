@@ -1,7 +1,7 @@
 import { OUTRO_LABEL, SECTION_TYPES } from './annotationSections.js';
 import { isLyricsUnavailable, TEMPO_BUCKETS } from './goldenAnnotation.js';
 import { parseAnnotation } from './annotationParser.js';
-import { globalTags, GLOBAL_MATRIX_FIELDS, mentionsGlobalTag, tempoBucketInDescription } from './globalMatrix.js';
+import { globalTags, GLOBAL_MATRIX_FIELDS, mentionsGlobalTag, unavailableFieldTags, tempoBucketInDescription } from './globalMatrix.js';
 import { timestampSeconds } from './manualSegments.js';
 
 export type LintSeverity = 'error' | 'warning';
@@ -225,7 +225,8 @@ export function lintAnnotation(
   for (const { tagKey, descriptionKey, label } of GLOBAL_MATRIX_FIELDS) {
     const val = (gm[descriptionKey] || '').trim();
     const tags = globalTags(gm[tagKey]);
-    const missing = tags.filter(tag => !mentionsGlobalTag(val, tag));
+    const statusTags = unavailableFieldTags(descriptionKey, val);
+    const missing = tags.filter(tag => !mentionsGlobalTag(val, tag) && !statusTags?.includes(tag));
     if (val && !/^(?:N\/A\.?$|None\.?$|\[NEEDS INPUT:)/i.test(val) && !isLyricsUnavailable(val) && tags.length - missing.length < 2) {
       issues.push({ severity: 'warning', code: 'FEW_GLOBAL_TAGS', field: label, message: 'Check the recording for at least two distinct tags and describe each supported detail.' });
     }

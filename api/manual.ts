@@ -5,12 +5,11 @@ import { requireSession } from '../server/auth.js';
 import { AnalysisError, generateWithFallback } from '../server/providers.js';
 import { DEFAULT_MODEL, GEMINI_FLASH_LITE_MODEL, isModelId } from '../shared/models.js';
 import { MANUAL_MODE_PROMPT } from '../shared/manualMode.js';
-import { hasLyricalTheme } from '../shared/goldenAnnotation.js';
-import { attachResearch } from '../shared/research.js';
+import { completeGlobalMatrix } from '../server/completeGlobalMatrix.js';
 import { finishGeneratedAnnotation } from '../shared/globalMatrix.js';
 import { completeLyricalEvocationInDraft } from '../server/lyricalEvocation.js';
-import { researchSong } from '../server/songResearch.js';
-export const config = {maxDuration:120};
+import { researchInstruction, researchSong } from '../server/songResearch.js';
+export const config = {maxDuration:180};
 export default async function handler(req:any,res:any) {
  if (!requireSession(req,res)) return;
  if(req.method!=='POST'){res.setHeader('Allow','POST');return res.status(405).json({error:'Use POST.'});}
@@ -25,20 +24,19 @@ export default async function handler(req:any,res:any) {
  const suppliedTheme = /^Lyrical themes:[ \t]*([\s\S]*)$/im.exec(globalFields)?.[1].trim();
  const identity = songFields.match(/^[ \t]*(?:Title|Artist|Version):[ \t]*\S[^\r\n]*/gim) ?? [];
  const clues = [songHint && `Filename clue: ${songHint}`, ...identity].filter(Boolean).join('\n');
- const [result, research] = await geminiKeyContext.run(access.geminiKey, () => Promise.all([
-   generateWithFallback({model,contents:[{parts:[{text}]}],config:{systemInstruction:MANUAL_MODE_PROMPT+'\n'+INPUT_LANGUAGE_RULES}}, {deadline:Date.now()+110000,copyeditOnly:true}),
-   !instrumental && !hasLyricalTheme(suppliedTheme) && clues
-     ? researchSong({model: geminiApiKeys().length ? GEMINI_FLASH_LITE_MODEL : model, contents: [{parts: [{text: clues}]}]}, null, Date.now()+25000)
-     : undefined,
- ]));
- if(!result.text?.trim() || !result.text.includes('Global Musical Matrix'))throw Error('Empty or incomplete response');
- const lyricResearch = research?.lyricalTheme ? research : undefined;
- const completed = completeLyricalEvocationInDraft(result.text, {
-   instrumental,
-   heard: { lyrics: suppliedTheme },
-   research: lyricResearch,
-   allowDraftWithoutEvidence: false,
+ const annotated = await geminiKeyContext.run(access.geminiKey, async () => {
+   const deadline = Date.now() + 170000;
+   const research = await researchSong({model: geminiApiKeys().length ? GEMINI_FLASH_LITE_MODEL : model,
+     contents: [{parts: [{text: clues}]}]}, {instrumental, suppliedTheme}, Date.now() + 25000);
+   const result = await generateWithFallback({model,contents:[{parts:[{text}]}],
+     config:{systemInstruction:MANUAL_MODE_PROMPT+'\n'+INPUT_LANGUAGE_RULES+researchInstruction(research)}},
+     {deadline: deadline - 35000,copyeditOnly:true});
+   if (!result.text?.includes('Global Musical Matrix')) throw Error('Incomplete write-up');
+   const completed = completeLyricalEvocationInDraft(result.text, {
+     instrumental, heard: { lyrics: suppliedTheme }, research, allowDraftWithoutEvidence: false,
+   });
+   return completeGlobalMatrix(finishGeneratedAnnotation(completed), {model, deadline, research, evidence: text});
  });
- return res.status(200).json({text:attachResearch(finishGeneratedAnnotation(completed), lyricResearch)});
+ return res.status(200).json({text:annotated});
  }catch(error){if (error instanceof AnalysisError) return res.status(error.status).json({error:error.message}); return res.status(502).json({error:'Writing failed. Your input sheet is unchanged. Please retry.'});}
 }

@@ -8,7 +8,7 @@ export const RESEARCH_PROMPT = `You research songs using Google Search for a mus
 First establish the song, artist and exact version where possible. Search combinations of title, artist, version and short intelligible lyric clues in the song's original language. Prefer artist/label releases, official credits, interviews and reputable music references. Do not identify a recording from generic instrumentation or genre alone. Distinguish covers, live versions, remixes, edited clips and original releases. A filename is only a candidate identity.
 Begin your response with MATCH_SUPPORTED only if search results corroborate specific identifying clues with no unresolved conflict; otherwise begin NO_RELIABLE_MATCH and explain uncertainty. Do not manufacture a match. Search results establish context, not proof that an uploaded recording is that version.
 For a supported match, also search for the meaning or story of the lyrics in their original language and in English. Prefer an artist's explanation or reputable coverage, or use a reliable source for the lyrics to write a brief original English paraphrase. For tracks with lyrics, put one short, source-supported sentence on its own line beginning LYRICAL_THEME: so it can be cited independently. Use this field regardless of the language sung. Omit the line for instrumentals, conflicting song matches, or insufficient evidence. Never reproduce lyrics or a line-by-line translation.
-Provide a short research brief for the other relevant Global Musical Matrix fields only when search provides support. Distinguish source-reported facts from interpretations. Cite every factual claim with the tool's source support. Flag version-dependent or unverified BPM, key, instruments and production details. Do not invent segment details, timestamps, or melodic movement, or supply missing facts from memory. Keep the brief under 500 words.`;
+Actively search for supporting details across all eleven Global Musical Matrix fields, including genre and release era, rhythm, harmony, instrumentation, playing style, standout moments, mood, mix, fidelity, vocal expression and lyrical themes. Seek at least two distinct useful observations per field. Group verified findings by field and identify evidence gaps. Never fabricate a second detail. Distinguish source-reported facts from interpretations. Cite every factual claim with the tool's source support. Flag version-dependent or unverified BPM, key, instruments and production details. Do not invent segment details, timestamps, or melodic movement, or supply missing facts from memory. Keep the brief under 500 words.`;
 
 const lyricThemeLabel = /^\s*\*{0,2}LYRICAL_THEME:\*{0,2}\s*/i;
 
@@ -104,7 +104,7 @@ export async function researchSongWithUsage(
             outputTokens: Number(meta.candidatesTokenCount ?? 0) + Number(meta.thoughtsTokenCount ?? 0),
           }
         : zeroUsage;
-      if (result.status !== 'unavailable') {
+      if (result.status !== 'unavailable' && result.queries.length) {
         return { report: result, usage, modelUsed: model };
       }
     } catch { /* Bounded Gemini-only fallback; never label OpenRouter as Google Search. */ }

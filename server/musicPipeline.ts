@@ -163,7 +163,7 @@ async function runMusicAnnotation(request: any, duration: number, generate: type
   }
   const researchDeadline = neon ? Math.min(neonPreparationDeadline, Date.now() + 22000) : draftDeadline;
   let songResearch: ResearchReport = unavailableResearch();
-  if (!fixedStarts?.length && (!neon || researchDeadline - Date.now() >= 5000)) {
+  if (!fixedStarts?.length) {
     reportProgress('Searching Google for song context');
     try { songResearch = await research(request, evidence, researchDeadline); }
     catch { /* Annotation can use the uploaded audio when research is unavailable. */ }

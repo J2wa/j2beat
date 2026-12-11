@@ -81,8 +81,14 @@ try {
   const recordedCalls: Array<{ model: string; sys: string; hasAudioFiles: boolean; hasCacheHint: boolean }> = [];
   const sharedAudioFileRefs = new Set<unknown>();
 
+  const repairMatrix = (request: any) => {
+    const {fields} = JSON.parse(request.contents[0].parts[0].text);
+    return {text: JSON.stringify(Object.fromEntries(fields.map((key: string) =>
+      [key, {description: 'Soft, steady movement.', tags: ['Soft', 'Steady']}])))};
+  };
   const a1Generate = async (request: any, opts: any = {}) => {
     const sys = String(request?.config?.systemInstruction ?? '');
+    if (sys.startsWith('Complete only the listed Global Matrix fields')) return repairMatrix(request);
     const model = String(request?.model ?? '');
     recordedCalls.push({
       model,
@@ -229,6 +235,7 @@ try {
   let humanizerPayloadFields: Array<{ id: string; label: string; text: string }> = [];
   const a2Generate = async (request: any, opts: any = {}) => {
     const sys = String(request?.config?.systemInstruction ?? '');
+    if (sys.startsWith('Complete only the listed Global Matrix fields')) return repairMatrix(request);
     const model = String(request?.model ?? '');
 
     if (sys.includes('Structure & Timing Listener') || sys.includes('Instruments, Vocals & Melody Listener') || sys.includes('Global Mix, Harmony & Lyrics Listener')) {
@@ -351,6 +358,7 @@ try {
   const b1SeenModels: Array<{ agent: string; model: string }> = [];
   const b1Generate = async (request: any) => {
     const sys = String(request?.config?.systemInstruction ?? '');
+    if (sys.startsWith('Complete only the listed Global Matrix fields')) return repairMatrix(request);
     const model = String(request?.model ?? '');
     if (sys.includes('combining structure, per-section instrumentation')) {
       b1SeenModels.push({ agent: 'combined_listener', model });

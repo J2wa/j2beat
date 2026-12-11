@@ -88,7 +88,7 @@ assert.equal(calls[2].o.metadataOnly,false);
 assert.ok(calls[2].r.contents[0].parts.some((p:any)=>p.inlineData));
 console.log('Passed 3:30 coverage, missing tail/gap checks, audio recheck, writer repair and incomplete-result rejection.');
 
-const completeDraft = 'Timeline Sections\n- **Start Time:** 0:00\n- **Section Type:** outro\n- **Narrative Description:** Piano plays.\n- **Instruments:** Piano\n- **Vibe Tags:** Calm\n- **Melody:** Piano clipped notes\n\nGlobal Musical Matrix\n3. Tempo, Rhythm & Groove Tags: Slow\n4. Tempo, Rhythm & Groove: The slow pulse follows the piano chords.\n8. Instrumentation: Piano supplies harmony.\n21. Lyrical Evocation Tags:\n22. Lyrical Evocation: Lyrics unavailable';
+const completeDraft = 'Timeline Sections\n- **Start Time:** 0:00\n- **Section Type:** outro\n- **Narrative Description:** Piano plays.\n- **Instruments:** Piano\n- **Vibe Tags:** Calm\n- **Melody:** Piano clipped notes\n\nGlobal Musical Matrix\n3. Tempo, Rhythm & Groove Tags: Slow\n4. Tempo, Rhythm & Groove: The slow pulse follows the piano chords.\n8. Instrumentation: Piano supplies harmony.\n21. Lyrical Evocation Tags: Lyrics unavailable, Theme unverified\n22. Lyrical Evocation: Lyrics unavailable';
 const correctedDraft = completeDraft.replace('Piano plays.', 'Piano anchors the harmony with clipped chords.');
 const review = async (output: string | Error) => splitResearch((await generateMusicAnnotation(request,20,async(r:any)=>{
   if (r.config.responseMimeType) return {text:fullRaw};

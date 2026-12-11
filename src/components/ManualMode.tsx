@@ -216,7 +216,7 @@ export function ManualMode({active, modePicker, listeningModel, writingModel, ma
     setError('');
     setNotice('');
     try {
-      const values = parseGlobalSuggestions(await suggestGlobalAudio(file, duration, listeningModel));
+      const values = parseGlobalSuggestions(await suggestGlobalAudio(file, duration, listeningModel, [sheet.song.title, sheet.song.artist, sheet.song.version].filter(Boolean).join(' — ')));
       if (currentFile.current === file) setGlobalSuggestions({track: file, duration, model: listeningModel, values});
     } catch (cause) {
       if (currentFile.current === file) setGlobalSuggestionError(cause instanceof Error ? cause.message : 'Could not suggest an answer. Please try again.');
