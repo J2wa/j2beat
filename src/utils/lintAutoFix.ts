@@ -7,8 +7,6 @@ import { reconcileGeneratedMatrix } from '../../shared/globalMatrix';
 import { OUTRO_LABEL } from '../../shared/annotationSections';
 import type { AcousticFingerprint } from '../../shared/swarmTypes';
 
-const GENDER_PATTERN = /\b(?:female|male|man|woman|boy|girl|masculine|feminine)\b/i;
-
 export const GLOBAL_LABEL_TO_KEY: Record<string, { proseKey: keyof GlobalMetadata; tagsKey?: keyof GlobalMetadata }> = {
   'Genre, Era & Scene': { proseKey: 'genreEraScene', tagsKey: 'genreEraSceneTags' },
   'Tempo, Rhythm & Groove': { proseKey: 'tempoRhythmGroove', tagsKey: 'tempoRhythmGrooveTags' },
@@ -36,40 +34,6 @@ export function stripParenthesesOutsideLinks(text: string): string {
     .replace(/ ([.,;:!?])/g, '$1')
     .trim();
   return stripped.replace(/__ACES_LINK_(\d+)__/g, (_, idx) => links[Number(idx)] ?? '');
-}
-
-export function convertGenderedVocalTag(tag: string): string {
-  const trimmed = tag.trim();
-  if (!trimmed || !GENDER_PATTERN.test(trimmed)) return trimmed;
-  if (/\b(?:backing|background)\b/i.test(trimmed)) return 'Backing vocals';
-  if (/\bharmon(?:y|ies)\b/i.test(trimmed)) return 'Vocal harmony';
-  if (/\b(?:rap|mc|emcee)\b/i.test(trimmed)) return 'Rap vocals';
-  if (/\b(?:choir|chorus|ensemble)\b/i.test(trimmed)) return 'Choir';
-  if (/\bad[- ]?libs?\b/i.test(trimmed)) return 'Vocal ad-libs';
-  return 'Lead vocals';
-}
-
-export function neutralizeGenderedVocalProse(text: string): string {
-  if (!text) return text;
-  let updated = text.replace(
-    /\b(?:female|male|masculine|feminine)\s+(lead\s+vocals?|backing\s+vocals?|background\s+vocals?|vocalists?|singers?|rappers?|voices?|vocals?|singing|delivery|timbre|tone|register|falsetto|harmonies|harmony)\b/gi,
-    (full, noun: string) => {
-      const startsUpper = /^[A-Z]/.test(full);
-      return startsUpper ? noun.charAt(0).toUpperCase() + noun.slice(1) : noun;
-    },
-  );
-  updated = updated
-    .replace(/\b(?:woman|man|boy|girl)\s+(singing|rapping)\b/gi, (full, verb: string) => {
-      const prefix = /^[A-Z]/.test(full) ? 'Vocalist ' : 'vocalist ';
-      return `${prefix}${verb}`;
-    })
-    .replace(/\b(?:female|male|masculine|feminine|woman|man|boy|girl)\b/gi, full =>
-      /^[A-Z]/.test(full) ? 'Vocalist' : 'vocalist',
-    )
-    .replace(/ {2,}/g, ' ')
-    .replace(/ ([.,;:!?])/g, '$1')
-    .trim();
-  return updated;
 }
 
 export { bpmToTempoBucket };
@@ -134,10 +98,6 @@ export function describeLintFix(
   switch (issue.code) {
     case 'PARENTHESES_USED':
       return { canAutoFix: true, autoFixLabel: 'Strip parentheses', canClipRefine, refinePrompt };
-    case 'GENDERED_INSTRUMENT_TAG':
-      return { canAutoFix: true, autoFixLabel: 'Convert to role tag', canClipRefine, refinePrompt };
-    case 'VOCAL_GENDER_GUESS':
-      return { canAutoFix: true, autoFixLabel: 'Neutralize wording', canClipRefine, refinePrompt };
     case 'SEGMENT_OVER_60S':
       return {
         canAutoFix: true,
@@ -198,56 +158,6 @@ export function applySingleLintFix(
             summary = `Removed parentheses from ${issue.field}`;
           }
         }
-      }
-    }
-  } else if (issue.code === 'GENDERED_INSTRUMENT_TAG') {
-    if (typeof issue.segmentIndex === 'number' && sections[issue.segmentIndex]) {
-      const target = sections[issue.segmentIndex];
-      const rawTags = target.instruments.split(',').map(s => s.trim()).filter(Boolean);
-      const deduped: string[] = [];
-      const seen = new Set<string>();
-      for (const rawTag of rawTags) {
-        const mapped = convertGenderedVocalTag(rawTag);
-        if (mapped && !seen.has(mapped.toLowerCase())) {
-          seen.add(mapped.toLowerCase());
-          deduped.push(mapped);
-        }
-      }
-      const nextInstruments = deduped.join(', ');
-      if (nextInstruments !== target.instruments) {
-        target.instruments = nextInstruments;
-        changed = true;
-        summary = `Converted gendered vocal tag(s) in Segment ${issue.segmentIndex + 1}`;
-      }
-    }
-  } else if (issue.code === 'VOCAL_GENDER_GUESS') {
-    if (typeof issue.segmentIndex === 'number' && sections[issue.segmentIndex]) {
-      const target = sections[issue.segmentIndex];
-      const nextDesc = neutralizeGenderedVocalProse(target.description);
-      if (nextDesc !== target.description) {
-        target.description = nextDesc;
-        changed = true;
-        summary = `Neutralized vocal phrasing in Segment ${issue.segmentIndex + 1}`;
-      }
-    } else if (issue.field === 'Vocal Expression') {
-      const origProse = globalMetadata.vocal ?? '';
-      const origTags = globalMetadata.vocalTags ?? '';
-      const nextProse = neutralizeGenderedVocalProse(origProse);
-      const nextTagList: string[] = [];
-      const seen = new Set<string>();
-      for (const t of origTags.split(',').map(s => s.trim()).filter(Boolean)) {
-        const mapped = convertGenderedVocalTag(t);
-        if (mapped && !seen.has(mapped.toLowerCase())) {
-          seen.add(mapped.toLowerCase());
-          nextTagList.push(mapped);
-        }
-      }
-      const nextTags = nextTagList.join(', ');
-      if (nextProse !== origProse || nextTags !== origTags) {
-        globalMetadata.vocal = nextProse;
-        globalMetadata.vocalTags = nextTags;
-        changed = true;
-        summary = 'Neutralized Vocal Expression phrasing';
       }
     }
   } else if (issue.code === 'SEGMENT_OVER_60S') {

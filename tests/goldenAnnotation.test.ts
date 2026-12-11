@@ -16,8 +16,8 @@ for (const prompt of [SYSTEM_PROMPT, MANUAL_MODE_PROMPT]) {
   assert.match(prompt, /Omit numeric BPM from both the description and tags/);
   assert.match(prompt, /Include at least two distinct tags for every applicable field/);
   assert.match(prompt, /Every tag must be explicitly named and explained/);
-  assert.match(prompt, /male-sounding lead vocals, female-sounding lead vocals/);
-  assert.match(prompt, /without guessing gender or identity/);
+  assert.match(prompt, /Male lead vocals, Female lead vocals/);
+  assert.match(prompt, /each voice paired with its own role/);
   assert.match(prompt, /one complete sentence describing the memorable melodic phrase/);
   assert.match(prompt, /exactly N\/A.*leave their tag lists empty/);
 }
@@ -57,7 +57,7 @@ assert.equal(reconcileGeneratedMatrix({
   tempoRhythmGroove: 'The kick and bass lock in at 90 BPM.',
 }).tempoRhythmGroove, 'The kick and bass lock in at a mid-tempo pace.');
 assert.equal(reconcileGeneratedMatrix({tempoRhythmGroove: '92 BPM.'}).tempoRhythmGroove, 'The track moves at a mid-tempo pace.');
-assert.equal(parsed.globalMetadata.instrumentationTags, 'Male-sounding lead vocals, Female-sounding backing vocals');
+assert.equal(parsed.globalMetadata.instrumentationTags, 'Male lead vocals, Female backing vocals');
 assert.equal(parsed.globalMetadata.lyrics, 'The singer considers the cost of leaving home. [1](<https://example.test/song>)');
 assert.equal(parsed.globalMetadata.songTitle, 'Test track');
 assert.equal(finishGeneratedAnnotation(completed, 102), completed);
@@ -67,9 +67,43 @@ const audibleParts = reconcileGeneratedMatrix({
   instrumentation: 'Female-sounding lead vocals carry the verse over acoustic guitars. Male-sounding backing vocals answer the chorus hook.',
   instrumentationTags: 'Lead vocals, Backing vocals, Acoustic guitar, acoustic guitar, Choir',
 });
-assert.equal(audibleParts.instrumentationTags, 'Acoustic guitar, Female-sounding lead vocals, Male-sounding backing vocals');
+assert.equal(audibleParts.instrumentationTags, 'Acoustic guitar, Female lead vocals, Male backing vocals');
 assert.equal(reconcileGeneratedMatrix({
   instrumentation: 'The lead vocals sound heavily processed.',
   instrumentationTags: 'Lead vocals',
 }).instrumentationTags, 'Lead vocals');
 console.log('Passed 47-label vocabulary, and shared Golden Annotation prompt rules.');
+
+const voices = `Timeline Sections
+- **Start Time:** 0:00
+- **Section Type:** verse
+- **Narrative Description:** A male lead vocal sings the hook. Female backing vocals answer.
+- **Instruments:** Lead vocals, Piano, Backing vocals
+
+- **Start Time:** 0:10
+- **Section Type:** outro
+- **Narrative Description:** A female lead singer holds the last note.
+- **Instruments:** Lead vocals
+
+Global Musical Matrix
+7. Instrumentation Tags: Lead vocals, Backing vocals
+8. Instrumentation: Male and female lead vocals trade verses. Female backing vocals answer.`;
+const finishedVoices = finishGeneratedAnnotation(voices);
+const annotatedVoices = parseAnnotation(finishedVoices);
+assert.deepEqual(annotatedVoices.sections.map(section => section.instruments), [
+  'Piano, Male lead vocals, Female backing vocals', 'Female lead vocals',
+]);
+assert.equal(annotatedVoices.globalMetadata.instrumentationTags, 'Male lead vocals, Female lead vocals, Female backing vocals');
+assert.equal(finishGeneratedAnnotation(finishedVoices), finishedVoices);
+for (const [description, input, expected] of [
+  ['Female lead vocals carry the melody.', 'Lead vocals', 'Female lead vocals'],
+  ['A female singer carries the tune.', 'Lead vocals', 'Female lead vocals'],
+  ['The lead vocal sounds male.', 'Lead vocals', 'Male lead vocals'],
+  ['The lead vocals carry the tune.', 'Female lead vocals, Lead vocals', 'Female lead vocals'],
+  ['Possibly male lead vocals over piano.', 'Lead vocals, Piano', 'Lead vocals, Piano'],
+  ['Piano fades alone.', 'Piano', 'Piano'],
+]) {
+  const matrix = reconcileGeneratedMatrix({instrumentation: description, instrumentationTags: input});
+  assert.equal(matrix.instrumentationTags, expected);
+  assert.deepEqual(reconcileGeneratedMatrix(matrix), matrix);
+}

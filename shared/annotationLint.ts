@@ -48,7 +48,6 @@ export const DEFAULT_CLICHE_PATTERNS = [
 ] as const;
 
 const CROSS_ROW_PATTERN = /\b(?:same as (?:before|earlier|above|the previous)|similar to the (?:previous|earlier|first)|as in the (?:previous|earlier)|repeats the (?:first |earlier )?(?:verse|chorus|bridge|intro)|returns to the (?:earlier|previous)|earlier in the (?:track|song)|previous (?:section|row|segment))\b/i;
-const GENDER_PATTERN = /\b(?:female|male|man|woman|boy|girl|masculine|feminine)\b/i;
 const ENDING_CUE_PATTERN = /\b(?:fade|fades|fading|cut|cuts|cutting|stop|stops|stopping|end|ends|ending|resolve|resolves|resolving|held|hold|holds|sustain|sustains|sustained|decay|decays|ring|rings|ringing|trail|trails|trailing|silence|abrupt|abruptly|conclude|concludes|close|closes|final note|final chord)\b/i;
 const SECTION_SET = new Set(SECTION_TYPES.map(s => s.toLowerCase()));
 
@@ -183,9 +182,6 @@ export function lintAnnotation(
       if (CROSS_ROW_PATTERN.test(sec.description)) {
         issues.push({ severity: 'warning', code: 'CROSS_ROW_REFERENCE', field: fieldName, segmentIndex: idx, message: 'Narrative refers to another section; descriptions must stand alone.' });
       }
-      if (GENDER_PATTERN.test(sec.description)) {
-        issues.push({ severity: 'warning', code: 'VOCAL_GENDER_GUESS', field: fieldName, segmentIndex: idx, message: 'Avoid guessing vocal gender in descriptions.' });
-      }
       if (hasParenthesesOutsideLinks(sec.description)) {
         issues.push({ severity: 'warning', code: 'PARENTHESES_USED', field: fieldName, segmentIndex: idx, message: 'Avoid parentheses in narrative descriptions.' });
       }
@@ -199,9 +195,6 @@ export function lintAnnotation(
 
       const tags = splitTags(sec.instruments);
       for (const tag of tags) {
-        if (GENDER_PATTERN.test(tag)) {
-          issues.push({ severity: 'error', code: 'GENDERED_INSTRUMENT_TAG', field: fieldName, segmentIndex: idx, message: `Remove gendered vocal tag "${tag}"; use role-based tags like Lead vocals.` });
-        }
         if (!descriptionMentionsTag(descLower, tag)) {
           issues.push({ severity: 'warning', code: 'TAG_NOT_DESCRIBED', field: fieldName, segmentIndex: idx, message: `Tagged instrument "${tag}" is not explained in Narrative Description.` });
         }
@@ -227,9 +220,6 @@ export function lintAnnotation(
   const tempo = gm.tempoRhythmGroove ?? '';
   if ((gm.tempoRhythmGrooveTags || tempo) && !tempoBucketInDescription(tempo) && !/\btempo could not be established\b/i.test(tempo)) {
     issues.push({ severity: 'warning', code: 'MISSING_TEMPO_BUCKET', field: 'Tempo, Rhythm & Groove', message: `State the supported tempo in the description (${TEMPO_BUCKETS.join(', ')}) and describe how the rhythm creates the groove.` });
-  }
-  if (GENDER_PATTERN.test(`${gm.vocalTags ?? ''} ${gm.vocal ?? ''}`)) {
-    issues.push({ severity: 'warning', code: 'VOCAL_GENDER_GUESS', field: 'Vocal Expression', message: 'Describe vocal register, timbre, and delivery without guessing gender.' });
   }
 
   for (const { tagKey, descriptionKey, label } of GLOBAL_MATRIX_FIELDS) {

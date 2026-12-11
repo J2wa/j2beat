@@ -4,7 +4,7 @@ export const normalizeCatalogText = (text: string): string =>
   text.trim().toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
 
 export const COMMON_INSTRUMENT_PILLS = [
-  'Lead vocals',
+  'Male lead vocals', 'Female lead vocals', 'Male backing vocals', 'Female backing vocals', 'Lead vocals',
   'Backing vocals',
   'Vocal harmony',
   'Acoustic guitar',

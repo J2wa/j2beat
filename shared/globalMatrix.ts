@@ -1,4 +1,5 @@
-import { ensureFinalOutro, GLOBAL_FIELDS, parseAnnotation, type GlobalMetadata } from './annotationParser.js';
+import { describesVocalTag, vocalInstrumentTags } from './vocalParts.js';
+import { ensureFinalOutro, qualifyTimelineVocals, GLOBAL_FIELDS, parseAnnotation, type GlobalMetadata } from './annotationParser.js';
 import { bpmToTempoBucket, isLyricsUnavailable, TEMPO_BUCKETS } from './goldenAnnotation.js';
 
 export const GLOBAL_MATRIX_FIELDS = GLOBAL_FIELDS.flatMap(([tagKey], index) => {
@@ -84,18 +85,12 @@ export function reconcileGeneratedMatrix(metadata: GlobalMetadata, measuredBpm?:
 
   for (const { tagKey, descriptionKey } of GLOBAL_MATRIX_FIELDS) {
     const description = matrix[descriptionKey] ?? '';
-    const qualifiedVocals = descriptionKey === 'instrumentation'
-      ? [...description.matchAll(/\b((?:fe)?male)[ -]sounding ((?:lead|backing|background|rap|spoken|harmony) vocals?)\b/gi)]
-          .filter(match => !/\b(?:no|without|possibly|perhaps|unclear if)\s*$/i.test(description.slice(0, match.index)))
-      : [];
-    if (matrix[tagKey] === undefined && !qualifiedVocals.length) continue;
-    const tags = globalTags(matrix[tagKey]).filter(tag => mentionsGlobalTag(description, tag) &&
-      !qualifiedVocals.some(([, , role]) => words(role).replace(/s$/, '') === words(tag).replace(/s$/, '')));
-    for (const [label] of qualifiedVocals) {
-      if (!tags.some(tag => words(tag).replace(/s$/, '') === words(label).replace(/s$/, ''))) {
-        tags.push(label[0].toUpperCase() + label.slice(1));
-      }
-    }
+    const sourceTags = descriptionKey === 'instrumentation'
+      ? vocalInstrumentTags(description, matrix[tagKey] ?? '')
+      : matrix[tagKey];
+    if (matrix[tagKey] === undefined && !sourceTags) continue;
+    const tags = globalTags(sourceTags).filter(tag => mentionsGlobalTag(description, tag) ||
+      (descriptionKey === 'instrumentation' && describesVocalTag(description, tag)));
     matrix[tagKey] = /^N\/A\.?$/i.test(description.trim()) || isLyricsUnavailable(description)
       ? ''
       : globalTags(tags.join(', ')).join(', ');
@@ -129,7 +124,7 @@ export function updateGlobalAnnotationFields(text: string, fields: GlobalMetadat
 }
 
 export function finishGeneratedAnnotation(text: string, measuredBpm?: number | null): string {
-  const withOutro = ensureFinalOutro(text);
+  const withOutro = qualifyTimelineVocals(ensureFinalOutro(text));
   const { globalMetadata } = parseAnnotation(withOutro);
   const matrix = reconcileGeneratedMatrix(globalMetadata, measuredBpm);
   const updates = Object.fromEntries(Object.entries(matrix).filter(([key, value]) => value !== globalMetadata[key as keyof GlobalMetadata]));

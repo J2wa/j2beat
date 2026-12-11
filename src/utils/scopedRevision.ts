@@ -6,7 +6,7 @@ import { attachResearch, splitResearch } from '../../shared/research';
 export const SCOPED_REVISIONS = {
   matrix: {
     label: 'Revise Global Matrix',
-    instruction: 'Recheck and revise the full Global Musical Matrix using the recording and analysis guidance. Revise both tags and descriptions for every applicable field. Include at least two distinct tags where supported and keep all additional meaningful tags. State supported male-sounding and female-sounding vocal roles explicitly in Global Instrumentation. Keep all section times, labels and descriptions exactly as supplied.',
+    instruction: 'Recheck and revise the full Global Musical Matrix using the recording and analysis guidance. Revise both tags and descriptions for every applicable field. Include at least two distinct tags where supported and keep all additional meaningful tags. State supported male and female vocal roles explicitly in Global Instrumentation. Keep all section times, labels and descriptions exactly as supplied.',
   },
   sections: {
     label: 'Revise All Section Descriptions',
