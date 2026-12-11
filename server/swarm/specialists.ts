@@ -3,7 +3,7 @@ import { GOLDEN_GLOBAL_RULES, VOCAL_PARTS_RULE, LYRICS_UNAVAILABLE, LYRICAL_LIST
 import { displayTimestamp } from '../../shared/manualSegments.js';
 import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type ModelId, type SwarmMode } from '../../shared/models.js';
 import type { AcousticFingerprint, ModelCallCost } from '../../shared/swarmTypes.js';
-import { geminiApiKeys, geminiKeyContext, geminiKeysForModel, paidGeminiApiKey } from '../apiKeys.js';
+import { geminiKeyContext, geminiKeysForModel, paidGeminiApiKey } from '../apiKeys.js';
 import { cleanEvidence, coverageIssues } from '../musicPipeline.js';
 import { reportProgress } from '../progress.js';
 import { AnalysisError, GeminiAudioFiles, generateWithFallback } from '../providers.js';
@@ -129,10 +129,9 @@ function dspMixSummary(fp?: AcousticFingerprint | null): string {
 }
 
 function pickListenerFallbackKeys(): string[] | undefined {
-  if (geminiApiKeys().length > 0) return undefined;
   const ctxKey = geminiKeyContext.getStore();
   const paid = paidGeminiApiKey();
-  const keys = [ctxKey, paid].filter((k): k is string => Boolean(k));
+  const keys = [...new Set([ctxKey, paid].filter((k): k is string => Boolean(k)))];
   return keys.length ? keys : undefined;
 }
 
@@ -140,8 +139,15 @@ function normalizePair(tagsNotes: any): { tags: string[]; notes: string } {
   if (!tagsNotes || typeof tagsNotes !== 'object') return { tags: [], notes: '' };
   const tags = Array.isArray(tagsNotes.tags)
     ? tagsNotes.tags.map((v: unknown) => String(v || '').trim()).filter(Boolean).slice(0, 10)
-    : [];
-  const notes = typeof tagsNotes.notes === 'string' ? tagsNotes.notes.trim().slice(0, 1500) : '';
+    : typeof tagsNotes.tags === 'string'
+      ? tagsNotes.tags.split(',').map((v: string) => v.trim()).filter(Boolean).slice(0, 10)
+      : [];
+  const rawNotes = typeof tagsNotes.notes === 'string'
+    ? tagsNotes.notes
+    : typeof tagsNotes.description === 'string'
+      ? tagsNotes.description
+      : '';
+  const notes = rawNotes.trim().slice(0, 1500);
   return { tags, notes };
 }
 
@@ -489,10 +495,20 @@ export async function runListeningSwarm(
           confidence: 'low',
         }));
 
+  const fallbackInstrumentTags = [...new Set(instruments.flatMap(i => i.instruments).map(s => s.trim()).filter(Boolean))].slice(0, 10);
+  const fallbackInstrumentNotes = fallbackInstrumentTags.length
+    ? `Audible parts across the track include ${fallbackInstrumentTags.join(', ')}.`
+    : structure.overview;
   const global: GlobalRawObservations =
     globRes.status === 'fulfilled'
       ? globRes.value
-      : normalizeGlobalObject({ overview: structure.overview, uncertainties: structure.uncertainties });
+      : normalizeGlobalObject({
+          overview: structure.overview,
+          uncertainties: structure.uncertainties,
+          global: {
+            ...(fallbackInstrumentTags.length ? { instrumentation: { tags: fallbackInstrumentTags, notes: fallbackInstrumentNotes } } : {}),
+          },
+        });
 
   return { structure, instruments, global, calls, modelsUsed };
 }

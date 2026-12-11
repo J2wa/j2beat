@@ -136,16 +136,16 @@ try {
         text: JSON.stringify({
           overview: 'Balanced mid-tempo synth-pop production.',
           isInstrumental: false,
-          genreEraScene: { tags: ['Synth-pop'], notes: 'Modern crisp synth arrangement.' },
-          tempoRhythmGroove: { tags: ['Mid-tempo'], notes: 'Steady 118 BPM pulse driven by pocketed kick and snare.' },
-          harmonyChordsKey: { tags: ['Major'], notes: 'Simple four-chord cycle.' },
-          instrumentation: { tags: ['Synthesizer', 'Drum kit', 'Lead vocals'], notes: 'Synth foundation with tight drums and centered voice.' },
-          playingStyle: { tags: ['Tight pocket'], notes: 'Restrained block chords and crisp backbeat.' },
-          wowFactor: { tags: [], notes: 'Layered chorus harmonies lift the closing section.' },
-          emotionVibeSetting: { tags: ['Reflective'], notes: 'Warm synth pads support calm introspection.' },
-          mix: { tags: ['Balanced stereo'], notes: 'Centered vocals and balanced stereo synth spread.' },
-          fidelity: { tags: ['Clean'], notes: 'Low noise floor with healthy dynamic headroom.' },
-          vocal: { tags: ['Intimate'], notes: 'Relaxed lead delivery joined by soft backing harmonies.' },
+          genreEraScene: { tags: ['Synth-pop', 'Modern'], notes: 'Modern crisp synth-pop arrangement.' },
+          tempoRhythmGroove: { tags: ['Mid-tempo', 'Steady'], notes: 'Steady mid-tempo 118 BPM pulse driven by pocketed kick and snare.' },
+          harmonyChordsKey: { tags: ['Major', 'Four-chord cycle'], notes: 'Simple major four-chord cycle.' },
+          instrumentation: { tags: ['Synthesizer', 'Drum kit', 'Lead vocals', 'Backing vocals'], notes: 'Synthesizer foundation with tight drum kit, centered lead vocals, and layered backing vocals.' },
+          playingStyle: { tags: ['Block chords', 'Crisp backbeat'], notes: 'Restrained block chords and crisp backbeat.' },
+          wowFactor: { tags: ['Chorus harmonies', 'Closing lift'], notes: 'Layered chorus harmonies provide a closing lift.' },
+          emotionVibeSetting: { tags: ['Reflective', 'Calm'], notes: 'Warm synth pads support calm reflective introspection.' },
+          mix: { tags: ['Balanced stereo', 'Centered vocals'], notes: 'Centered vocals and balanced stereo synth spread.' },
+          fidelity: { tags: ['Clean', 'Healthy headroom'], notes: 'Clean low noise floor with healthy dynamic headroom.' },
+          vocal: { tags: ['Intimate', 'Soft harmonies'], notes: 'Intimate relaxed lead delivery joined by soft backing harmonies.' },
           lyricalEvocation: 'The lyrics are introspective as the singer thinks back on a missed goodbye.',
           lyricalTags: ['Introspective', 'Missed goodbye'],
           songClues: 'fading light',
@@ -510,7 +510,79 @@ try {
   assert.equal(afterSurgical.sections[1].instruments, 'Acoustic guitar, Drum kit, Lead vocals');
   assert.ok(refined.text.includes('Test Artist'), 'Research citation footer must stay intact');
 
-  console.log('Passed A1/A2/B1 routing, context cache hint, lint-gated critic, targeted humanizer, and surgical segment refine checks.');
+  // 6. Orchestrator nested-object recovery, specialist fallback, and empty update_global rejection
+  const { synthesizeWithOrchestrator } = await import('../server/swarm/orchestrator.ts');
+  const orchRecovered = await synthesizeWithOrchestrator(
+    {
+      bundle: {
+        structure: {
+          overview: 'Compact acoustic duo.',
+          sections: [{ start: 0, end: 30, label: 'outro', observations: 'Guitar fades cleanly.', confidence: 'high' }],
+          endingDescription: 'Clean fade.',
+          uncertainties: [],
+        },
+        instruments: [
+          { start: 0, end: 30, instruments: ['Acoustic guitar'], roles: 'Strums chords', playingTechniques: 'Strumming', vocals: '', melody: '', vibe: ['Warm'], uncertainties: '', confidence: 'high' },
+        ],
+        global: {
+          overview: 'Compact acoustic duo.',
+          isInstrumental: true,
+          genreEraScene: { tags: ['Acoustic folk', 'Indie'], notes: 'Warm acoustic folk arrangement with indie sensibility.' },
+          tempoRhythmGroove: { tags: ['Slow', 'Steady'], notes: 'Slow steady strumming pulse.' },
+          harmonyChordsKey: { tags: ['Major', 'Diatonic'], notes: 'Simple major diatonic chords.' },
+          instrumentation: { tags: ['Acoustic guitar', 'Solo'], notes: 'Solo acoustic guitar carries the piece.' },
+          playingStyle: { tags: ['Strumming', 'Gentle'], notes: 'Gentle open strumming throughout.' },
+          wowFactor: { tags: ['Clean fade', 'Minimalist'], notes: 'Minimalist arrangement ends with a clean fade.' },
+          emotionVibeSetting: { tags: ['Warm', 'Reflective'], notes: 'Warm reflective acoustic mood.' },
+          mix: { tags: ['Natural room', 'Centered'], notes: 'Centered guitar with natural room ambience.' },
+          fidelity: { tags: ['Clean', 'Low noise'], notes: 'Clean capture with low noise.' },
+          vocal: { tags: [], notes: 'N/A' },
+          lyricalEvocation: 'N/A',
+          lyricalTags: [],
+          songClues: '',
+          uncertainties: [],
+        },
+        calls: [],
+        modelsUsed: {},
+      },
+      duration: 30,
+      research: { status: 'unavailable', message: 'Unavailable', summary: '', sources: [], queries: [] },
+      retrievedPromptBlock: '',
+      swarmMode: 'a2',
+      deadline: Date.now() + 20000,
+    },
+    (async () => ({
+      modelUsed: GEMINI_FLASH_LITE_MODEL,
+      usage: { inputTokens: 200, cachedInputTokens: 0, outputTokens: 150 },
+      text: JSON.stringify({
+        sections: [{ startTime: '0:00', type: 'outro', description: 'Acoustic guitar strums gently and fades cleanly.', instruments: 'Acoustic guitar', vibe: 'Warm', melody: '' }],
+        global: {
+          genreEraScene: { notes: 'Acoustic folk indie arrangement with warm guitar chords.', tags: ['Acoustic folk', 'Indie'] },
+          tempoRhythmGrooveTags: ['Slow', 'Steady'],
+          tempoRhythmGroove: 'Slow steady strumming drives the rhythm.',
+        },
+      }),
+    })) as any,
+  );
+  assert.equal(orchRecovered.globalMetadata.genreEraScene, 'Acoustic folk indie arrangement with warm guitar chords.');
+  assert.equal(orchRecovered.globalMetadata.genreEraSceneTags, 'Acoustic folk, Indie');
+  assert.equal(orchRecovered.globalMetadata.playingStyle, 'Gentle open strumming throughout.');
+  assert.equal(orchRecovered.globalMetadata.playingStyleTags, 'Strumming, Gentle');
+
+  const emptyGlobalPatch = applyStructuredPatches(
+    [{ startTime: '0:00', type: 'outro', description: 'Guitar fades.', instruments: 'Acoustic guitar', vibe: 'Warm', melody: '', isUnsure: false }],
+    { playingStyle: 'Gentle strumming.', playingStyleTags: 'Strumming' },
+    [{ startTime: '0:00', level: 'high' }],
+    30,
+    [
+      { op: 'update_global', key: 'playingStyle', value: '   ', reason: 'Should not clear description' },
+      { op: 'update_global', key: 'playingStyleTags', value: '', reason: 'Tag clearing remains allowed' },
+    ],
+  );
+  assert.equal(emptyGlobalPatch.globalMetadata.playingStyle, 'Gentle strumming.');
+  assert.equal(emptyGlobalPatch.globalMetadata.playingStyleTags, '');
+
+  console.log('Passed A1/A2/B1 routing, context cache hint, lint-gated critic, targeted humanizer, surgical segment refine, and Global Matrix fallback checks.');
 } finally {
   setSupabaseClientForTests(undefined);
   if (savedEnv.GEMINI_API_KEY === undefined) delete process.env.GEMINI_API_KEY;

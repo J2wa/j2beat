@@ -139,7 +139,10 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
  const model = request.model ?? DEFAULT_MODEL;
  const neon = model === GEMINI_NEON_MODEL;
  const rawKeys = geminiKeysForModel(model);
- const keys = audioFiles.preferUploadedKeys(rawKeys.length ? rawKeys : (!neon && options.fallbackKeys ? options.fallbackKeys : []));
+ const mergedKeys = !neon && options.fallbackKeys?.length
+   ? [...new Set([...rawKeys, ...options.fallbackKeys])]
+   : rawKeys;
+ const keys = audioFiles.preferUploadedKeys(mergedKeys);
  if (neon && !keys.length) {
   throw new AnalysisError('AI_NEON_ACCESS', 403, 'Connect a paid Gemini API key with Gemini 4 Neon access in Studio.');
  }

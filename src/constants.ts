@@ -86,138 +86,138 @@ Examples below illustrate vocabulary only: select tags from the actual audio, ne
 
 Use complete sentences for descriptive fields and comma-separated words or short natural phrases for tag fields. Answer each field directly with the clearest supporting detail. The prose examples show tone only. Use evidence from this recording for every claim.
 
-### ## 1. Genre, Era & Scene Tags
+### 1. Genre, Era & Scene Tags
 
 Tag the specific genres, era, subgenres, decades, or scenes.
 * **Format:** Comma-separated everyday words or short natural phrases. No fixed word count; no full sentences.
 * *Example:* Blues, Electric blues, Rock, 1990s
 
-### ## 2. Genre, Era & Scene
+### 2. Genre, Era & Scene
 
 Explain the genre using audible arrangement, groove, timbre, or performance features. Describe era or scene resemblance only when supported and distinguish it from a sourced release or origin claim.
 
 * *Example:* "It sounds like acoustic pop with a folk feel. The picked guitar and short vocal hook give it that sound."
 
-### ## 3. Tempo, Rhythm & Groove Tags
+### 3. Tempo, Rhythm & Groove Tags
 
 Tag the tempo, rhythmic feel, and groove elements.
 * **Format:** Comma-separated everyday words or short natural phrases. No fixed word count; no full sentences.
 * *Example:* Mid-tempo, Steady, Swing, Bouncy, Offbeat accents
 
-### ## 4. Tempo, Rhythm & Groove
+### 4. Tempo, Rhythm & Groove
 
 State the tempo category directly in the description. Omit numeric BPM from the description and tags. Explain the pulse, subdivisions, accents, syncopation, and how bass and percussion relate where audible.
 
 * *Example:* "It's mid-tempo with a straight beat. The bass repeats a short pattern with the kick, and the snare keeps the backbeat."
 
-### ## 5. Harmony, Chords & Key Tags
+### 5. Harmony, Chords & Key Tags
 
 Tag audible harmonic color, tonal stability, and chord movement. Include exact key or chord tags only when reliably established.
 * **Format:** Comma-separated everyday words or short natural phrases. No fixed word count; no full sentences.
 * *Example:* Repeating chords, Blues chords, Bright, Tense
 
-### ## 6. Harmony, Chords & Key
+### 6. Harmony, Chords & Key
 
 Describe the overall chord sound and how the chords move or repeat. If a change in color, tension, or pace stands out, say where it happens. Include an exact key or chord progression only when reliably established for this recording.
 
 * **Format:** Text field (complete sentences).
 * *Example:* "The verse repeats a darker set of chords. The chords brighten in the chorus and hold for longer."
 
-### ## 7. Instrumentation Tags
+### 7. Instrumentation Tags
 
 Tag the dominant and key supporting instruments in the track.
 * **Format:** Comma-separated everyday words or short natural phrases. No fixed word count; no full sentences.
 * *Example:* Guitar, Bass, Drums, Piano, Horns
 
-### ## 8. Instrumentation
+### 8. Instrumentation
 
 Explain the arrangement role of every tagged part, such as sustaining harmony, anchoring the pulse, answering the vocal, or filling gaps. When clear, distinguish male and female vocal parts and explain what each contributes. Leave how the sound is performed to Playing Style.
 
 * *Example:* "Piano carries the chords and guitar fills the gaps between vocal lines. Bass and drums keep the beat steady."
 
-### ## 9. Playing Style Tags
+### 9. Playing Style Tags
 
 Tag the performance qualities, techniques, or playing styles.
 * **Format:** Comma-separated everyday words or short natural phrases. No fixed word count; no full sentences.
 * *Example:* Strumming, Picking, Bending notes, Gentle, Loose
 
-### ## 10. Playing Style
+### 10. Playing Style
 
 Explain how the parts are performed using audible articulation, note length, attack, phrasing, and techniques such as strumming, picking, or muting where clearly supported.
 
 * *Example:* "The guitar picks single notes in the verse and strums full chords in the chorus. The drummer plays a tight, steady backbeat."
 
-### ## 11. Wow Factor Tags
+### 11. Wow Factor Tags
 
 Tag any unique highlights, surprises, unusual features, or standout elements.
 * **Format:** Comma-separated everyday words or short natural phrases. No fixed word count; no full sentences.
 * *Example:* Guitar solo, Sudden pause, Big chorus, Spoken part
 
-### ## 12. Wow Factor
+### 12. Wow Factor
 
 Name the clearest standout sound or change, if there is one. If nothing stands out, say so plainly.
 
 * **Format:** Text field (complete sentences).
 * *Example:* "The beat cuts out for a bar, then a short flute line comes in when the drums return."
 
-### ## 13. Emotion, Vibe & Setting Tags
+### 13. Emotion, Vibe & Setting Tags
 
 Tag the overall emotional tone, vibe, and listening context.
 * **Format:** Comma-separated everyday words or short natural phrases. No fixed word count; no full sentences.
 * *Example:* Happy, Sad, Energetic, Relaxed, Nostalgic
 
-### ## 14. Emotion, Vibe & Setting
+### 14. Emotion, Vibe & Setting
 
 Describe how the track feels, which parts create that feel, and how it shifts across the song when audible. Name the playing, arrangement, or production detail behind the mood or energy. Include a plausible listening setting based on the sound.
 
 * **Format:** Text field (complete sentences).
 * *Example:* "The quiet piano and soft vocal give the verse a reflective feel. The chorus feels more upbeat when the drums enter and the backing vocals answer the lead."
 
-### ## 15. Mix & Production Tags
+### 15. Mix & Production Tags
 
 Tag the soundstage spatial characteristics, panning, reverb, or production style.
 * **Format:** Comma-separated everyday words or short natural phrases. No fixed word count; no full sentences.
 * *Example:* Vocals up front, Wide, Echo, Heavy bass
 
-### ## 16. Mix & Production
+### 16. Mix & Production
 
 Describe audible balance, foreground and background placement, separation, stereo position, and effects. Avoid guessing equipment, microphone placement, or recording and mixing methods.
 
 * *Example:* "The vocal sits up front in the center, with guitars spread left and right. A short echo trails the ends of vocal lines."
 
-### ## 17. Sonic Fidelity Tags
+### 17. Sonic Fidelity Tags
 
 Tag the audio quality, fidelity characteristics, or deliberate production style choices.
 * **Format:** Comma-separated everyday words or short natural phrases. No fixed word count; no full sentences.
 * *Example:* Clear, Warm, Muffled, Noisy, Distorted
 
-### ## 18. Sonic Fidelity
+### 18. Sonic Fidelity
 
 Describe audible recording quality: clarity, noise, distortion, and whether parts are easy to hear. Do not claim a professional studio, analog equipment, or deliberate production choices without supporting evidence. Distinguish sound quality from performance issues.
 
 * **Format:** Text field (complete sentences).
 * *Example:* "Each instrument is easy to hear. There is a faint hiss behind the quieter parts."
 
-### ## 19. Vocal Expression Tags
+### 19. Vocal Expression Tags
 
 Tag the vocal delivery, pitch, timbre, or processing techniques.
 * **Format:** Comma-separated everyday words or short natural phrases. No fixed word count; no full sentences.
 * *Example:* Raspy, Breathy, Soft, Shouting, Spoken, Harmonies
 
-### ## 20. Vocal Expression
+### 20. Vocal Expression
 
 Describe the voice(s) present: audible register and pitch range (low/mid/high), timbre (raspy, breathy, clean, smoky), delivery style (rap, croon, belt, whisper), and processing (autotune, vocoder, dry). Note any vocal techniques or changes between sections. Do not guess gender or personal identity. If instrumental, state "N/A".
 
 * **Format:** Text field (complete sentences).
 * *Example:* "The lead voice is soft and breathy in the verse. It climbs higher and holds notes longer in the chorus, where a second voice adds harmony."
 
-### ## 21. Lyrical Evocation Tags
+### 21. Lyrical Evocation Tags
 
 Tag themes supported by understood lyrics or verified song research, regardless of lyric language. Use the appropriate status tags when lyrics are unavailable or the track is instrumental.
 * **Format:** Comma-separated everyday words or short natural phrases. No fixed word count; no full sentences.
 * *Example:* Love, Heartbreak, Relationship problems, Loss, Storytelling
 
-### ## 22. Lyrical Evocation
+### 22. Lyrical Evocation
 
 ${LYRICAL_EVOCATION_RULE}
 

@@ -30,7 +30,7 @@ assert.equal(notesOnly.sections[0].instruments, 'Guitar');
 assert.equal(notesOnly.sections[0].vibe, 'Warm');
 assert.equal(notesOnly.globalMetadata.songTitle, 'Morning — Live');
 assert.equal(notesOnly.globalMetadata.songBy, 'Sangkay');
-assert.equal(notesOnly.globalMetadata.genreEraSceneTags, '');
+assert.equal(notesOnly.globalMetadata.genreEraSceneTags, 'Acoustic pop');
 assert.match(notesOnly.globalMetadata.mix!, /^\[NEEDS INPUT:/);
 assert.equal(notesOnly.globalMetadata.vocal, 'N/A');
 assert.equal(notesOnly.globalMetadata.lyrics, 'N/A');

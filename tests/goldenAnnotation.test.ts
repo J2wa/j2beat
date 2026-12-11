@@ -107,3 +107,24 @@ for (const [description, input, expected] of [
   assert.equal(matrix.instrumentationTags, expected);
   assert.deepEqual(reconcileGeneratedMatrix(matrix), matrix);
 }
+
+const { mentionsGlobalTag, tempoBucketInDescription } = await import('../shared/globalMatrix.ts');
+assert.equal(mentionsGlobalTag('Tightly quantized electronic programming shapes the beat.', 'Programmed'), true);
+assert.equal(mentionsGlobalTag('The vocal delivery is dynamically varied across sections.', 'Dynamic'), true);
+assert.equal(mentionsGlobalTag('The chorus peaks with upper-register belting.', 'Belted'), true);
+assert.equal(mentionsGlobalTag('Heavy dynamic compression keeps the mix loud.', 'Compressed'), true);
+assert.equal(mentionsGlobalTag('Guitar picks steady arpeggios.', 'Picking'), true);
+assert.equal(mentionsGlobalTag('The acoustic mix has generous stereo width.', 'Wide'), true);
+assert.equal(mentionsGlobalTag('A subtle vocal reverb lingers behind the voice.', 'Subtle reverb'), true);
+assert.equal(mentionsGlobalTag('A soaring half-time vocal belt in the bridge lifts the hook.', 'Soaring Bridge'), true);
+assert.equal(mentionsGlobalTag('A well-balanced stereo image frames the centered vocals.', 'Balanced Stereo'), true);
+assert.equal(mentionsGlobalTag('Fingerpicking carries the acoustic verse.', 'Finger picking'), true);
+assert.equal(mentionsGlobalTag('Finger picking carries the acoustic verse.', 'Fingerpicking'), true);
+assert.equal(mentionsGlobalTag('Simple acoustic chords repeat.', 'Swing'), false);
+assert.equal(mentionsGlobalTag('A very warm, slow ballad unfolds gently.', 'Very Slow'), false);
+assert.equal(tempoBucketInDescription('A very warm, slow ballad unfolds gently.'), 'Slow');
+assert.equal(reconcileGeneratedMatrix({
+  tempoRhythmGroove: 'Mid-tempo groove at approximately 102 BPM in 4/4 time.',
+  tempoRhythmGrooveTags: 'Mid-tempo, 4/4',
+}).tempoRhythmGroove, 'Mid-tempo groove in 4/4 time.');
+console.log('Passed stem-based tag matching, strict tempo bucket lookup, and non-doubled BPM omission checks.');

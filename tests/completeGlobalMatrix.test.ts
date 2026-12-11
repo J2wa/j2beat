@@ -51,4 +51,27 @@ assert.equal(await completeGlobalMatrix(text, options, async () => ({text:JSON.s
   description:'Male lead vocals and piano. [1](<https://example.test/invented>)', tags:['Male lead vocals','Piano'],
 }})})), sparse);
 assert.equal(await completeGlobalMatrix(text, {...options, deadline:0}, async () => assert.fail('expired')), sparse);
-console.log('Passed sparse annotations, targeted tag repair, preview, and citation preservation.');
+
+// Missing description recovery, copyeditOnly + schema, wrapped JSON, string tags, unknown model fallback, and N/A regression guard
+const missingDescMeta: GlobalMetadata = { ...metadata, playingStyle: '', playingStyleTags: '' };
+const missingDescText = serializeAnnotation([], missingDescMeta);
+const recovered = await completeGlobalMatrix(missingDescText, { ...options, model: 'discovered-custom-model' as any }, async (req, opts) => {
+  assert.equal(req.model, DEFAULT_MODEL);
+  assert.equal(opts.copyeditOnly, true);
+  assert.equal(opts.maxAttempts, 2);
+  assert.ok(req.config.responseJsonSchema?.properties?.playingStyle);
+  assert.ok(!req.config.responseJsonSchema?.properties?.mix);
+  return {
+    text: JSON.stringify({
+      fields: {
+        playingStyle: { description: 'Fingerpicking patterns pair with subtle muting.', tags: 'Fingerpicking, Muting' },
+        instrumentation: { description: 'N/A', tags: ['Instrumental'] },
+      },
+    }),
+  };
+});
+const recoveredMeta = parseAnnotation(recovered).globalMetadata;
+assert.equal(recoveredMeta.playingStyle, 'Fingerpicking patterns pair with subtle muting.');
+assert.equal(recoveredMeta.playingStyleTags, 'Fingerpicking, Muting');
+assert.equal(recoveredMeta.instrumentation, 'Male lead vocals carry the verse over a piano.');
+console.log('Passed sparse annotations, targeted tag repair, missing description recovery, schema/copyeditOnly flags, and citation preservation.');

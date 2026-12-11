@@ -1,12 +1,13 @@
 import { completeGlobalMatrix } from '../completeGlobalMatrix.js';
 import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type ModelId, type SwarmMode } from '../../shared/models.js';
 import { musicProseFields } from '../../shared/musicHumanizer.js';
-import { finishGeneratedAnnotation } from '../../shared/globalMatrix.js';
+import { parseAnnotation } from '../../shared/annotationParser.js';
+import { GLOBAL_MATRIX_FIELDS, finishGeneratedAnnotation } from '../../shared/globalMatrix.js';
 import { lintAnnotation } from '../../shared/annotationLint.js';
 import { humanizeMusicWithMeta } from '../musicHumanizer.js';
 import type { ResearchReport } from '../../shared/research.js';
 import type { AcousticFingerprint, ModelCallCost, SwarmRunMeta } from '../../shared/swarmTypes.js';
-import { geminiApiKeys, geminiKeysForModel } from '../apiKeys.js';
+import { geminiApiKeys, geminiKeysForModel, paidGeminiApiKey } from '../apiKeys.js';
 import { reportProgress } from '../progress.js';
 import { GeminiAudioFiles, generateWithFallback } from '../providers.js';
 import { researchSong, researchSongWithUsage, unavailableResearch } from '../songResearch.js';
@@ -242,11 +243,21 @@ export async function runSwarmAnnotation(
 
     const estimate = params.fingerprint?.estimatedBpm;
     finalText = finishGeneratedAnnotation(finalText, estimate?.confidence === 'high' ? estimate.bpm : undefined);
+    const { globalMetadata: currentGlobal } = parseAnnotation(finalText);
+    const missingDescriptions = GLOBAL_MATRIX_FIELDS.some(({ descriptionKey }) => !currentGlobal[descriptionKey]?.trim());
+    const reviewFallbackKeys = [...new Set([...geminiKeysForModel(GEMINI_NEON_MODEL), paidGeminiApiKey()].filter((k): k is string => Boolean(k)))];
     finalText = await completeGlobalMatrix(finalText, {
-      model: orch.modelUsed as ModelId, evidence: { global: bundle.global, intervals: bundle.instruments }, research: songResearch, deadline: deadline + 48000,
+      model: orch.modelUsed as ModelId,
+      evidence: { global: bundle.global, intervals: bundle.instruments },
+      audio: missingDescriptions ? { data: params.audio.data, mimeType: params.audio.type } : undefined,
+      research: songResearch,
+      deadline: deadline + 48000,
     }, async (request, options) => {
       const started = Date.now();
-      const result = await generateWithSharedFiles(request, {...options, fallbackKeys: geminiKeysForModel(GEMINI_NEON_MODEL)});
+      const result = await generateWithSharedFiles(request, {
+        ...options,
+        fallbackKeys: reviewFallbackKeys.length ? reviewFallbackKeys : undefined,
+      });
       const usage = result.usage ?? emptyTokenUsage();
       const model = result.modelUsed ?? request.model;
       allCalls.push({agent: 'global_tag_review', model, usage, costUsd: estimateCallCostUsd(model, usage), durationMs: Date.now() - started});

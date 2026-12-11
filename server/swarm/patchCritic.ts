@@ -6,7 +6,7 @@ import { displayTimestamp, timestampSeconds } from '../../shared/manualSegments.
 import { GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type ModelId, type SwarmMode } from '../../shared/models.js';
 import type { ResearchReport } from '../../shared/research.js';
 import type { ModelCallCost, PatchOperation, SegmentConfidence } from '../../shared/swarmTypes.js';
-import { geminiApiKeys, geminiKeysForModel } from '../apiKeys.js';
+import { geminiKeysForModel, paidGeminiApiKey } from '../apiKeys.js';
 import { reportProgress } from '../progress.js';
 import { GeminiAudioFiles, generateWithFallback } from '../providers.js';
 import { emptyTokenUsage, estimateCallCostUsd } from '../tokenPricing.js';
@@ -127,8 +127,11 @@ export function applyStructuredPatches(
     } else if (raw.op === 'update_global') {
       const key = String(raw.key ?? '') as keyof GlobalMetadata;
       if (key !== 'lyrics' && key !== 'lyricsTags' && Object.prototype.hasOwnProperty.call(globalMetadata, key) && typeof raw.value === 'string') {
-        globalMetadata[key] = raw.value.trim();
-        applied.push(raw as PatchOperation);
+        const trimmed = raw.value.trim();
+        if (key.endsWith('Tags') || trimmed.length > 0) {
+          globalMetadata[key] = trimmed;
+          applied.push(raw as PatchOperation);
+        }
       }
     } else if (raw.op === 'flag_uncertainty') {
       const idx = Number(raw.segmentIndex);
@@ -181,7 +184,12 @@ export async function runAudioPatchCritic(
 
   const shouldRunAudioCritic =
     !lintReport.passed || lintReport.score < 96 || hasLowConfidence ||
-    lintReport.issues.some(issue => issue.code === 'GLOBAL_TAG_NOT_EXPLAINED' || issue.code === 'FEW_GLOBAL_TAGS' || issue.code === 'MISSING_TEMPO_BUCKET');
+    lintReport.issues.some(issue =>
+      issue.code === 'GLOBAL_TAG_NOT_EXPLAINED' ||
+      issue.code === 'FEW_GLOBAL_TAGS' ||
+      issue.code === 'MISSING_TEMPO_BUCKET' ||
+      issue.code === 'MISSING_GLOBAL_DESCRIPTION',
+    );
 
   if (!shouldRunAudioCritic || Date.now() + 18000 >= params.deadline) {
     return {
@@ -199,7 +207,7 @@ export async function runAudioPatchCritic(
   }
 
   reportProgress('Reviewing draft against audio');
-  const fallbackKeys = geminiApiKeys().length === 0 ? geminiKeysForModel(GEMINI_NEON_MODEL) : undefined;
+  const fallbackKeys = [...new Set([...geminiKeysForModel(GEMINI_NEON_MODEL), paidGeminiApiKey()].filter((k): k is string => Boolean(k)))];
   const primaryCritic: ModelId = params.criticModel ?? GEMINI_HYDROGEN_MODEL;
   let audioQaIncomplete = true;
 
@@ -228,10 +236,10 @@ export async function runAudioPatchCritic(
       },
       {
         deadline: Math.min(params.deadline, Date.now() + 45000),
-        maxAttempts: 1,
+        maxAttempts: 2,
         audioFiles: params.audioFiles,
         thinkingLevel: 'LOW',
-        fallbackKeys,
+        fallbackKeys: fallbackKeys.length ? fallbackKeys : undefined,
       },
     );
     const used = res.modelUsed || model;

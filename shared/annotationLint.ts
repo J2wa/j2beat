@@ -1,8 +1,9 @@
 import { OUTRO_LABEL, SECTION_TYPES } from './annotationSections.js';
 import { isLyricsUnavailable, TEMPO_BUCKETS } from './goldenAnnotation.js';
-import { parseAnnotation } from './annotationParser.js';
+import { GLOBAL_BOUNDARY, GLOBAL_FIELDS, matchFieldHeader, parseAnnotation } from './annotationParser.js';
 import { globalTags, GLOBAL_MATRIX_FIELDS, mentionsGlobalTag, unavailableFieldTags, tempoBucketInDescription } from './globalMatrix.js';
 import { timestampSeconds } from './manualSegments.js';
+import { splitResearch } from './research.js';
 
 export type LintSeverity = 'error' | 'warning';
 
@@ -217,6 +218,15 @@ export function lintAnnotation(
 
   // Check Global Musical Matrix rules
   const gm = parsed.globalMetadata;
+  const { annotation } = splitResearch(source);
+  const globalStart = annotation.search(GLOBAL_BOUNDARY);
+  const globalLabels = GLOBAL_FIELDS.map(([, label]) => label);
+  const presentGlobalLabels = new Set(
+    (globalStart < 0 ? annotation : annotation.slice(globalStart))
+      .split(/\r?\n/)
+      .map(line => matchFieldHeader(line, globalLabels, globalLabels)?.label)
+      .filter((label): label is string => Boolean(label)),
+  );
   const tempo = gm.tempoRhythmGroove ?? '';
   if ((gm.tempoRhythmGrooveTags || tempo) && !tempoBucketInDescription(tempo) && !/\btempo could not be established\b/i.test(tempo)) {
     issues.push({ severity: 'warning', code: 'MISSING_TEMPO_BUCKET', field: 'Tempo, Rhythm & Groove', message: `State the supported tempo in the description (${TEMPO_BUCKETS.join(', ')}) and describe how the rhythm creates the groove.` });
@@ -227,6 +237,9 @@ export function lintAnnotation(
     const tags = globalTags(gm[tagKey]);
     const statusTags = unavailableFieldTags(descriptionKey, val);
     const missing = tags.filter(tag => !mentionsGlobalTag(val, tag) && !statusTags?.includes(tag));
+    if (!val && (tags.length > 0 || presentGlobalLabels.has(label))) {
+      issues.push({ severity: 'warning', code: 'MISSING_GLOBAL_DESCRIPTION', field: label, message: `Add a concise description for ${label}.` });
+    }
     if (val && !/^(?:N\/A\.?$|None\.?$|\[NEEDS INPUT:)/i.test(val) && !isLyricsUnavailable(val) && tags.length - missing.length < 2) {
       issues.push({ severity: 'warning', code: 'FEW_GLOBAL_TAGS', field: label, message: 'Check the recording for at least two distinct tags and describe each supported detail.' });
     }

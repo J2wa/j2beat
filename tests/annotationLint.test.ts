@@ -97,11 +97,15 @@ for (const expected of [
   'MISSING_ENDING_CUE',
   'MISSING_TEMPO_BUCKET',
   'GLOBAL_TAG_NOT_EXPLAINED',
+  'MISSING_GLOBAL_DESCRIPTION',
   'FINAL_SECTION_NOT_OUTRO',
   'LOW_BURSTINESS',
 ]) {
   assert.ok(codes.has(expected), `Expected lint code ${expected}, got ${[...codes].join(', ')}`);
 }
 assert.ok(badReport.stats.clicheCount >= 3, 'Expected default + custom playbook clichés counted');
+
+const emptyHeaderReport = lintAnnotation(CLEAN_ANNOTATION + '10. Playing Style:\n', 100);
+assert.ok(emptyHeaderReport.issues.some(i => i.code === 'MISSING_GLOBAL_DESCRIPTION' && i.field === 'Playing Style'));
 
 console.log('Passed deterministic annotation linter checks.');

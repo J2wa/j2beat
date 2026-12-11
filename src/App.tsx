@@ -1500,7 +1500,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                   </div>
                 )}
 
-                {item.desc && (
+                {item.desc ? (
                   <div className={cn("space-y-2", item.tags ? "mt-3 border-t border-white/[0.03] pt-3" : "")}>
                     <div className="flex justify-between items-center">
                       <span className="text-sm font-black uppercase tracking-[0.15em] text-primary">
@@ -1516,6 +1516,15 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                       <AnnotationMarkdown text={item.desc} />
                     </div>
                     <DescriptionRevision source={result} fieldId={proseFields.find(field=>field.label===item.category)?.id} label={item.category} model={writingModel} disabled={revisionBusy} onBusy={setIsHumanizing} onApply={applyWordingResult} />
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 mt-3 border-t border-white/[0.03] pt-3">
+                    <span className="text-sm font-black uppercase tracking-[0.15em] text-primary">
+                      Description
+                    </span>
+                    <p className="text-xs text-dim italic mt-1">
+                      No description available — open Edit or Raw to inspect.
+                    </p>
                   </div>
                 )}
               </div>

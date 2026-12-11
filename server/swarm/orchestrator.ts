@@ -93,7 +93,8 @@ CRITICAL:
 - No parentheses anywhere in descriptions or prose (except markdown citation links like [1](https://...)).
 - Every tagged instrument in a section MUST be explained in its description, and every instrument named in the description MUST be in Instruments.
 - Preserve each supported vocal label in both the timeline and Global Instrumentation tags and descriptions.
-- Final section description MUST describe how the recording actually ends.`;
+- Final section description MUST describe how the recording actually ends.
+- Return EVERY key in "global" as a flat string (never omit a field and never return a nested {"tags","notes"} object). Provide an evidence-supported description and at least two matching tags for every applicable Global Matrix field.`;
 
 function alignSpecialistBundle(bundle: SwarmListeningBundle) {
   return {
@@ -158,10 +159,7 @@ export async function synthesizeWithOrchestrator(
   const { bundle, duration, fingerprint, research, retrievedPromptBlock, guidanceText, songHint, isSimplified, deadline } = params;
   const targetModel = chooseOrchestratorModel(params.swarmMode ?? 'a1');
   const aligned = alignSpecialistBundle(bundle);
-  const fallbackKeys =
-    geminiApiKeys().length === 0
-      ? [...new Set([...geminiKeysForModel(GEMINI_NEON_MODEL), paidGeminiApiKey()].filter((k): k is string => Boolean(k)))]
-      : undefined;
+  const fallbackKeys = [...new Set([...geminiKeysForModel(GEMINI_NEON_MODEL), paidGeminiApiKey()].filter((k): k is string => Boolean(k)))];
 
   const toneDirective = isSimplified
     ? '\nSIMPLE LANGUAGE MODE: Favor everyday words over specialist jargon when meaning stays exact.'
@@ -205,7 +203,7 @@ export async function synthesizeWithOrchestrator(
           {
             parts: [
               {
-                text: JSON.stringify(userPayload) + (repairNotice ? `\n\nTIMELINE REPAIR REQUIRED: ${repairNotice}` : ''),
+                text: JSON.stringify(userPayload) + (repairNotice ? `\n\nREPAIR REQUIRED: ${repairNotice}` : ''),
               },
             ],
           },
@@ -217,7 +215,7 @@ export async function synthesizeWithOrchestrator(
         metadataOnly: true,
         copyeditOnly: true,
         thinkingLevel: targetModel === GEMINI_FLASH_LITE_MODEL ? 'MINIMAL' : 'LOW',
-        fallbackKeys: fallbackKeys?.length ? fallbackKeys : undefined,
+        fallbackKeys: fallbackKeys.length ? fallbackKeys : undefined,
       },
     );
     const used = res.modelUsed || targetModel;
@@ -250,16 +248,48 @@ export async function synthesizeWithOrchestrator(
       };
     });
 
-    const rawGlobal = raw.global && typeof raw.global === 'object' ? raw.global : {};
+    const rawGlobal: Record<string, unknown> =
+      (raw.global && typeof raw.global === 'object' ? raw.global : null) ??
+      (raw.globalMetadata && typeof raw.globalMetadata === 'object' ? raw.globalMetadata : null) ??
+      (raw.globalMusicalMatrix && typeof raw.globalMusicalMatrix === 'object' ? raw.globalMusicalMatrix : null) ??
+      (raw.globalMatrix && typeof raw.globalMatrix === 'object' ? raw.globalMatrix : null) ??
+      {};
+
     const globalMetadata: GlobalMetadata = Object.fromEntries(
       GLOBAL_FIELDS.map(([key]) => {
         const value = rawGlobal[key];
         if (key.endsWith('Tags') && Array.isArray(value)) {
-          return [key, value.filter((tag): tag is string => typeof tag === 'string').join(', ')];
+          return [key, value.filter((tag): tag is string => typeof tag === 'string').map(t => t.trim()).filter(Boolean).join(', ')];
         }
         return [key, typeof value === 'string' ? value.trim() : ''];
       }),
     );
+
+    for (const { descriptionKey, tagKey } of GLOBAL_MATRIX_FIELDS) {
+      const entry = rawGlobal[descriptionKey];
+      if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+        const obj = entry as Record<string, unknown>;
+        const nestedDesc = typeof obj.notes === 'string'
+          ? obj.notes.trim()
+          : typeof obj.description === 'string'
+            ? obj.description.trim()
+            : typeof obj.text === 'string'
+              ? obj.text.trim()
+              : '';
+        if (!globalMetadata[descriptionKey] && nestedDesc) {
+          globalMetadata[descriptionKey] = nestedDesc;
+        }
+        const nestedTags = Array.isArray(obj.tags)
+          ? obj.tags.filter((t): t is string => typeof t === 'string').map(t => t.trim()).filter(Boolean).join(', ')
+          : typeof obj.tags === 'string'
+            ? obj.tags.trim()
+            : '';
+        if (!globalMetadata[tagKey] && nestedTags) {
+          globalMetadata[tagKey] = nestedTags;
+        }
+      }
+    }
+
     Object.assign(globalMetadata, resolveLyricalEvocation(globalMetadata, {
       instrumental: bundle.global.isInstrumental,
       heard: { lyrics: bundle.global.lyricalEvocation, lyricsTags: bundle.global.lyricalTags.join(', ') },
@@ -267,6 +297,12 @@ export async function synthesizeWithOrchestrator(
     }));
 
     for (const { descriptionKey, tagKey } of GLOBAL_MATRIX_FIELDS) {
+      if (descriptionKey !== 'lyrics' && !globalMetadata[descriptionKey]?.trim()) {
+        const specialist = bundle.global[descriptionKey as keyof typeof bundle.global];
+        if (specialist && typeof specialist === 'object' && 'notes' in specialist && typeof specialist.notes === 'string' && specialist.notes.trim()) {
+          globalMetadata[descriptionKey] = specialist.notes.trim();
+        }
+      }
       const specialistTags = descriptionKey === 'lyrics'
         ? bundle.global.lyricalTags
         : bundle.global[descriptionKey as keyof typeof bundle.global];
@@ -294,11 +330,19 @@ export async function synthesizeWithOrchestrator(
     return { sections, globalMetadata, segmentConfidence, markdown };
   };
 
+  const missingGlobalDescriptions = (draftMetadata: GlobalMetadata) =>
+    GLOBAL_MATRIX_FIELDS.filter(({ descriptionKey }) => !draftMetadata[descriptionKey]?.trim()).map(({ label }) => label);
+
   let draft = await runOnce();
   const expectedStarts = bundle.structure.sections.map(s => s.start);
   const issues = timelineIssues(draft.markdown, duration, expectedStarts);
-  if (issues.length && Date.now() + 15000 < deadline) {
-    draft = await runOnce(issues.join('; '));
+  const missingDescs = missingGlobalDescriptions(draft.globalMetadata);
+  if ((issues.length || missingDescs.length) && Date.now() + 15000 < deadline) {
+    const notices = [
+      ...issues,
+      ...(missingDescs.length ? [`Provide non-empty descriptions for missing Global Matrix fields: ${missingDescs.join(', ')}`] : []),
+    ];
+    draft = await runOnce(notices.join('; '));
     const afterIssues = timelineIssues(draft.markdown, duration, expectedStarts);
     if (afterIssues.length) {
       throw new AnalysisError('AI_INCOMPLETE', 502, 'The AI could not verify segmentation across the full recording. Please retry or choose another model; an incomplete timeline has not been saved.');

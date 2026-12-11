@@ -73,25 +73,77 @@ export const GLOBAL_FIELDS = [
 const globalLabels = GLOBAL_FIELDS.map(([, label]) => label);
 const sectionFields = ['Section Type', 'Narrative Description', 'Instruments', 'Vibe Tags', 'Melody', 'Tempo', 'Key', 'Description', 'Vibe'];
 
+export function normalizeFieldLabel(text: string): string {
+  return text.toLowerCase().replace(/\band\b/g, '&').replace(/\s+/g, ' ').trim();
+}
+
+export function stripHeaderDecorators(line: string): string {
+  let current = line.trimStart();
+  for (;;) {
+    const next = current
+      .replace(/^(?:#{1,6}[ \t]+|[-*•][ \t]+|\d+[.)][ \t]+)/, '')
+      .replace(/^\*{1,2}(?=(?:\d+[.)][ \t]+|[\p{L}\p{N}]))/u, '');
+    if (next === current) return current;
+    current = next.trimStart();
+  }
+}
+
+export interface FieldHeaderMatch {
+  label: string;
+  hasColon: boolean;
+  prefix: string;
+  rest: string;
+}
+
+export function matchFieldHeader(
+  line: string,
+  labels: readonly string[],
+  allowHeadings: readonly string[] = [],
+): FieldHeaderMatch | undefined {
+  const header = stripHeaderDecorators(line);
+  const colonMatch = /^([^:*]+?)\*{0,2}:\*{0,2}[ \t]*(.*)$/.exec(header);
+  if (colonMatch) {
+    const normalized = normalizeFieldLabel(colonMatch[1]);
+    const matched = labels.find(candidate => {
+      const target = normalizeFieldLabel(candidate);
+      if (normalized === target) return true;
+      return !candidate.endsWith('Tags') && normalized === `${target} description`;
+    });
+    if (matched) {
+      const rest = colonMatch[2] ?? '';
+      const prefixEnd = rest.length ? line.length - rest.length : line.length;
+      const prefix = line.slice(0, prefixEnd).trimEnd();
+      return { label: matched, hasColon: true, prefix, rest };
+    }
+  }
+  const headingText = normalizeFieldLabel(header.replace(/\*{1,2}$/, '').trim());
+  const allowSet = new Set(allowHeadings.map(normalizeFieldLabel));
+  const matchedHeading = labels.find(
+    candidate => allowSet.has(normalizeFieldLabel(candidate)) && normalizeFieldLabel(candidate) === headingText,
+  );
+  if (matchedHeading) {
+    return { label: matchedHeading, hasColon: false, prefix: line.trimEnd(), rest: '' };
+  }
+  return undefined;
+}
+
 function readFields(text: string, labels: readonly string[], allowHeadings: readonly string[] = []) {
   const fields = new Map<string, string>();
   let label: string | undefined;
   let lines: string[] = [];
   const save = () => {
-    if (label && !fields.has(label)) fields.set(label, lines.join('\n').replace(/(?:\n|^)---[ \t]*\s*$/, '').trim());
+    if (!label) return;
+    const value = lines.join('\n').replace(/(?:\n|^)---[ \t]*\s*$/, '').trim();
+    if (!fields.has(label) || (!fields.get(label) && value)) {
+      fields.set(label, value);
+    }
   };
   for (const line of text.split(/\r?\n/)) {
-    const header = line.trimStart().replace(/^(?:[-*]\s+|\d+\.\s*|#{1,6}\s+)/, '');
-    const match = /^(?:\*\*)?([^:*]+?)(?:\*\*)?:(?:\*\*)?[ \t]*(.*)$/.exec(header);
-    const next = labels.find(
-      candidate =>
-        match?.[1].trim().toLowerCase() === candidate.toLowerCase() ||
-        (allowHeadings.includes(candidate) && header.trim().replace(/^\*\*|\*\*$/g, '').toLowerCase() === candidate.toLowerCase()),
-    );
-    if (next) {
+    const matched = matchFieldHeader(line, labels, allowHeadings);
+    if (matched) {
       save();
-      label = next;
-      lines = [match?.[2] ?? ''];
+      label = matched.label;
+      lines = [matched.rest];
     } else if (label) {
       lines.push(line);
     }
@@ -104,7 +156,7 @@ export function isSectionUnsure(instruments: string, description: string) {
   return instruments.includes('?') || /likely|possibly|maybe|unsure|uncertain/i.test(instruments + ' ' + description);
 }
 
-const GLOBAL_BOUNDARY = /^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?(?:Global Musical Matrix|Global Analysis|1\.[ \t]*Genre, Era & Scene Tags)/im;
+export const GLOBAL_BOUNDARY = /^[ \t]*(?:(?:#{1,6}[ \t]+)*)(?:\*\*)?(?:Global Musical Matrix|Global Analysis|(?:1[.)][ \t]+)?(?:\*\*)?Genre, Era (?:&|and) Scene Tags)/im;
 const START_TIME_FIELD = /^[ \t]*(?:-[ \t]*)?(?:\*\*)?Start Time(?::(?:\*\*)?|\*\*:)?[ \t]*/im;
 const SECTION_TYPE_FIELD = /^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?(?:\*\*)?Section Type(?::(?:\*\*)?|\*\*:)[ \t]*/im;
 
@@ -128,7 +180,7 @@ export function parseAnnotation(source: string) {
       isUnsure: isSectionUnsure(instruments, description),
     };
   });
-  const fields = readFields(globalStart < 0 ? annotation : annotation.slice(globalStart), globalLabels, ['Performing Artists', 'Lyrics & Song Structure']);
+  const fields = readFields(globalStart < 0 ? annotation : annotation.slice(globalStart), globalLabels, globalLabels);
   const globalMetadata: GlobalMetadata = Object.fromEntries(GLOBAL_FIELDS.map(([key, label]) => [key, fields.get(label) ?? '']));
   return { sections, globalMetadata };
 }

@@ -34,7 +34,7 @@ const wholeSong = JSON.stringify({suggestions: {
   songTitle: {notes: 'Unverified title', tags: ['Unverified']},
 }});
 const cleanedWholeSong = {
-  playingStyle: {notes: 'The guitar picks separate notes.', tags: []},
+  playingStyle: {notes: 'The guitar picks separate notes.', tags: ['Picking']},
   instrumentation: {notes: 'Bass supports the picked line.', tags: []},
 };
 assert.deepEqual(parseGlobalSuggestions(wholeSong), cleanedWholeSong);
@@ -51,8 +51,12 @@ assert.deepEqual(parseGlobalSuggestions('{"suggestions":{}}'), {});
 assert.throws(() => parseGlobalSuggestions('{"suggestions":[]}'));
 assert.throws(() => parseGlobalSuggestions('{"suggestions":{"mix":{"notes":"","tags":[]}}}'));
 const requests: {request: any; options: any}[] = [];
-const fullSuggestions = Object.fromEntries(Object.keys(GLOBAL_SUGGESTION_FIELDS).map(key =>
-  [key, {notes: 'A slow and steady pulse.', tags: ['Slow','Steady']}]));
+const fullSuggestions = Object.fromEntries(Object.keys(GLOBAL_SUGGESTION_FIELDS).map(key => [
+  key,
+  key === 'playingStyle'
+    ? {notes: 'Slow, steady picking drives the verse.', tags: ['Picking', 'Steady']}
+    : {notes: 'A slow and steady pulse.', tags: ['Slow','Steady']},
+]));
 let searches = 0;
 const wholeSongResult = await suggestGlobalMusic({data:'YWJj',type:'audio/wav'},120.7,DEFAULT_MODEL,async (request, options) => {
   requests.push({request, options});
