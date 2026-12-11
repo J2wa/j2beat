@@ -1,5 +1,5 @@
 import { recordModelUsage } from './runUsage.js';
-import { geminiKeysForModel } from './apiKeys.js';
+import { adminGeminiKeyContext, geminiKeysForModel } from './apiKeys.js';
 import { MELODY_PRIORITY } from '../shared/melody.js';
 import { reportProgress } from './progress.js';
 import { DEFAULT_MODEL, GEMINI_NEON_MODEL, NEMOTRON_MODEL, isModelId, modelOrder } from '../shared/models.js';
@@ -140,7 +140,8 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
  const model = request.model ?? DEFAULT_MODEL;
  const neon = model === GEMINI_NEON_MODEL;
  const rawKeys = geminiKeysForModel(model);
- const mergedKeys = !neon && options.fallbackKeys?.length
+ const selectedKey = adminGeminiKeyContext.getStore();
+ const mergedKeys = !selectedKey && !neon && options.fallbackKeys?.length
    ? [...new Set([...rawKeys, ...options.fallbackKeys])]
    : rawKeys;
  const keys = audioFiles.preferUploadedKeys(mergedKeys);
@@ -152,7 +153,7 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
  const attempts = model === NEMOTRON_MODEL
    ? [{ provider: 'openrouter', model: NEMOTRON_MODEL, apiKey: undefined }]
    : [...models.slice(0, options.maxAttempts ?? models.length).flatMap(model => keys.map(apiKey => ({provider: 'gemini', model, apiKey}))),
-   ...(!neon && (options.maxAttempts === undefined || (!keys.length && (options.maxAttempts ?? 1) > 0)) ? [{provider:'openrouter',model:routerModel,apiKey:undefined}] : [])];
+   ...(!selectedKey && !neon && (options.maxAttempts === undefined || (!keys.length && (options.maxAttempts ?? 1) > 0)) ? [{provider:'openrouter',model:routerModel,apiKey:undefined}] : [])];
  for (let attemptIndex = 0; attemptIndex < attempts.length; attemptIndex++) {
   const {provider, model, apiKey} = attempts[attemptIndex];
   let operation = 'generation';

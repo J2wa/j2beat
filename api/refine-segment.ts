@@ -1,13 +1,13 @@
-import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
+import { withAdminGeminiKey } from '../server/adminGeminiKeys.js';
 import { DEFAULT_MODEL, GEMINI_NEON_MODEL, isModelId, type ModelId } from '../shared/models.js';
-import { geminiApiKeys, geminiKeyContext, paidGeminiApiKey } from '../server/apiKeys.js';
+import { geminiApiKeys, geminiKeyContext, requestPaidGeminiKey } from '../server/apiKeys.js';
 import { requireSession, session } from '../server/auth.js';
 import { AnalysisError } from '../server/providers.js';
 import { refineSingleSegment } from '../server/swarm/refineSegment.js';
 
 export const config = { maxDuration: 120 };
 
-export default async function handler(req: any, res: any) {
+async function handler(req: any, res: any) {
   if (!requireSession(req, res)) return;
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') {
@@ -37,8 +37,7 @@ export default async function handler(req: any, res: any) {
 
   const requestedModel: ModelId = isModelId(b.model) ? b.model : DEFAULT_MODEL;
   const currentSession = session(req);
-  const headerKey = req.headers?.[GEMINI_KEY_HEADER];
-  const paidKey = isGeminiKey(headerKey) ? headerKey : paidGeminiApiKey();
+  const paidKey = requestPaidGeminiKey(req);
 
   if (requestedModel === GEMINI_NEON_MODEL && !paidKey) {
     return res.status(403).json({
@@ -73,3 +72,5 @@ export default async function handler(req: any, res: any) {
     return res.status(502).json({ error: error instanceof Error ? error.message : 'Surgical segment refinement failed.' });
   }
 }
+
+export default withAdminGeminiKey(handler);

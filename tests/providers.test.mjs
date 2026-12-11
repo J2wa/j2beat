@@ -67,7 +67,7 @@ assert.deepEqual(usedKeys,['numbered-only']);
 delete process.env.GEMINI_API_KEY_1;
 process.env.GEMINI_API_KEY='test';
 console.log('Passed ten-key failover on the same model and numbered-only configuration.');
-const {geminiApiKeys,geminiKeyContext,geminiKeysForModel} = await import('../server/apiKeys.ts');
+const {adminGeminiKeyContext,geminiApiKeys,geminiKeyContext,geminiKeysForModel} = await import('../server/apiKeys.ts');
 process.env.GEMINI_API_KEYS='test, second\nsecond';
 process.env.GEMINI_API_KEY_10='third';
 assert.deepEqual(geminiApiKeys(),['test','third','second']);
@@ -234,3 +234,13 @@ await geminiKeyContext.run('personal-neon-key', async () => {
 assert.deepEqual(usedKeys, ['server-key', 'paid-fallback-key']);
 assert.deepEqual(calls.map(call => call.model), [DEFAULT_MODEL, DEFAULT_MODEL]);
 console.log('Passed explicit fallbackKeys append after standard key failures.');
+
+usedKeys = [];
+responses = MODEL_OPTIONS.map(() => Object.assign(new Error('quota'), {status: 429}));
+globalThis.fetch = async () => assert.fail('A selected Gemini key must not use OpenRouter fallback.');
+await adminGeminiKeyContext.run({ key: 'selected-admin-key', neon: true }, async () => {
+  await assert.rejects(generateWithFallback(request, { fallbackKeys: ['paid-fallback-key'] }), {code: 'AI_QUOTA'});
+  responses = [good];
+  assert.equal((await generateWithFallback(paidRequest)).text, 'annotation');
+});
+assert.deepEqual([...new Set(usedKeys)], ['selected-admin-key']);

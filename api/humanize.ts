@@ -1,3 +1,4 @@
+import { withAdminGeminiKey } from '../server/adminGeminiKeys.js';
 import { AnalysisError } from '../server/providers.js';
 import { musicProseFields } from '../shared/musicHumanizer.js';
 import { requireSession } from '../server/auth.js';
@@ -6,7 +7,7 @@ import { modelAccess } from '../server/modelAccess.js';
 import { humanizeMusic } from '../server/musicHumanizer.js';
 import { isModelId, DEFAULT_MODEL } from '../shared/models.js';
 export const config = {maxDuration: 120};
-export default async function handler(req: any, res: any) {
+async function handler(req: any, res: any) {
   if (!requireSession(req,res)) return;
   if (req.method !== 'POST') {res.setHeader('Allow','POST'); return res.status(405).json({error:'Use POST to humanize wording.'});}
   const {text, model = DEFAULT_MODEL, fieldId, instruction} = req.body || {};
@@ -17,3 +18,5 @@ export default async function handler(req: any, res: any) {
   try {return res.status(200).json({text:await geminiKeyContext.run(access.geminiKey, () => humanizeMusic(text,model,undefined,{fieldId,instruction}))});}
   catch (error) {if (error instanceof AnalysisError) return res.status(error.status).json({error:error.message}); return res.status(502).json({error:'Could not produce a wording edit that passed validation. Your original is unchanged. Retry or choose another model.'});}
 }
+
+export default withAdminGeminiKey(handler);

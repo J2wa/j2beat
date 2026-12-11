@@ -112,8 +112,8 @@ export function annotateAudioSwarm(
     acousticFingerprint: options.acousticFingerprint ?? undefined,
   }, options.onPreview);
 }
-export function annotateAudioRun(audioFile: File, isSimplified = false, isHighAccuracy = false, creativeGuidance = '', audioDuration = 0, model: ModelId = DEFAULT_MODEL) {
-  return requestPayload(audioFile, {action:'annotate', isSimplified, isHighAccuracy, creativeGuidance, audioDuration, model});
+export function annotateAudioRun(audioFile: File, isSimplified = false, isHighAccuracy = false, creativeGuidance = '', audioDuration = 0, model: ModelId = DEFAULT_MODEL, swarmMode?: SwarmMode) {
+  return requestPayload(audioFile, {action:'annotate', isSimplified, isHighAccuracy, creativeGuidance, audioDuration, model, swarmMode});
 }
 export async function annotateAudio(...args: Parameters<typeof annotateAudioRun>): Promise<string> {
   return (await annotateAudioRun(...args)).text;
@@ -122,10 +122,10 @@ export function refineAnnotation(audioFile: File, previousResult: string, feedba
   return request(audioFile, {action:'refine', previousResult:splitResearch(previousResult).annotation, feedback, isSimplified, isHighAccuracy, creativeGuidance, audioDuration, model, ...(preserveSectionStarts ? {preserveSectionStarts: true} : {})});
 }
 
-export function suggestAudio(audioFile:File,audioDuration:number,model:ModelId=DEFAULT_MODEL,suggestionStarts?:number[]){
- return request(audioFile,{action:'suggest',audioDuration,model,suggestionStarts});
+export function suggestAudio(audioFile:File,audioDuration:number,model:ModelId=DEFAULT_MODEL,suggestionStarts?:number[],swarmMode?:SwarmMode){
+ return request(audioFile,{action:'suggest',audioDuration,model,suggestionStarts,swarmMode});
 }
 
-export function suggestGlobalAudio(audioFile: File, audioDuration: number, model: ModelId = DEFAULT_MODEL, identity = '') {
- return request(audioFile, {action: 'suggest-global', audioDuration, model, songHint: [identity, audioFile.name].filter(Boolean).join(' — ').slice(0, 500)});
+export function suggestGlobalAudio(audioFile: File, audioDuration: number, model: ModelId = DEFAULT_MODEL, identity = '', swarmMode?: SwarmMode) {
+ return request(audioFile, {action: 'suggest-global', audioDuration, model, swarmMode, songHint: [identity, audioFile.name].filter(Boolean).join(' — ').slice(0, 500)});
 }

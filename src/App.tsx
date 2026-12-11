@@ -1,6 +1,7 @@
 import { RunHistory } from './components/RunHistory';
 import { vocalInstrumentTags } from '../shared/vocalParts';
 import { AdminPaidModelControl } from './components/AdminPaidModelControl';
+import { AdminGeminiKeyControl } from './components/AdminGeminiKeyControl';
 import { SwarmEvolutionPanel } from './components/SwarmEvolutionPanel';
 import { DiffRevisionViewer, type RevisionSnapshot } from './components/DiffRevisionViewer';
 import { SegmentInstrumentPicker } from './components/SegmentInstrumentPicker';
@@ -12,7 +13,7 @@ import { ManualMode } from './components/ManualMode';
 import { AnnotationGuidelines } from './components/AnnotationGuidelines';
 import { importedAudioExpiresAt } from "../shared/importExpiry";
 import { attachResearch, splitResearch, researchAsMarkdown, type ResearchReport } from "../shared/research";
-import { DEFAULT_SWARM_MODE, GEMINI_NEON_MODEL, SWARM_MODE_OPTIONS, normalizeStudioMode, type StudioMode } from '../shared/models';
+import { availableStudioModes, DEFAULT_SWARM_MODE, GEMINI_NEON_MODEL, SWARM_MODE_OPTIONS, normalizeStudioMode, type StudioMode } from '../shared/models';
 import { lintAnnotation, type LintIssue } from '../shared/annotationLint';
 import type { AcousticFingerprint, LibraryRunSummary, SwarmRunMeta } from '../shared/swarmTypes';
 import { applyAllSafeLintFixes, applySingleLintFix, describeLintFix } from './utils/lintAutoFix';
@@ -188,10 +189,13 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     try { return normalizeStudioMode(localStorage.getItem('aces_music_swarm_mode')); }
     catch { return undefined; }
   });
-  const requestedSwarmMode = preferredSwarmMode ?? normalizeStudioMode(paidModelStatus?.swarmMode) ?? DEFAULT_SWARM_MODE;
-  const activeMode = SWARM_MODE_OPTIONS.find(mode => mode.id === requestedSwarmMode && (!mode.requiresNeonKey || studioNeonAvailable))
-    ?? SWARM_MODE_OPTIONS[0];
-  const writingModel = activeMode.writer;
+  const disabledModes = paidModelStatus?.disabledModes ?? [];
+  const availableModes = availableStudioModes(disabledModes, studioNeonAvailable);
+  const defaultMode = normalizeStudioMode(paidModelStatus?.swarmMode) ?? DEFAULT_SWARM_MODE;
+  const activeMode = availableModes.find(mode => mode.id === preferredSwarmMode)
+    ?? availableModes.find(mode => mode.id === defaultMode)
+    ?? availableModes[0];
+  const writingModel = activeMode?.writer ?? SWARM_MODE_OPTIONS[0].writer;
   const selectSwarmMode = useCallback((mode: StudioMode) => {
     setPreferredSwarmMode(mode);
     try { localStorage.setItem('aces_music_swarm_mode', mode); } catch {}
@@ -223,34 +227,37 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   const [supabaseEnabled, setSupabaseEnabled] = useState(false);
   const [teamLibrary, setTeamLibrary] = useState<LibraryRunSummary[]>([]);
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'gold'>('all');
+  const statusRequest = useRef<AbortController | null>(null);
+  const loadStatus = useCallback(() => {
+    statusRequest.current?.abort();
+    const request = new AbortController();
+    statusRequest.current = request;
+    fetch('/api/status', { signal: request.signal })
+      .then(r => (r.ok ? r.json() : Promise.reject()))
+      .then(data => {
+        if (request.signal.aborted) return;
+        setServiceReady(Boolean(data.ready));
+        setSupabaseEnabled(Boolean(data.supabaseConfigured));
+        if (data.role === 'admin' || data.role === 'user') setSessionRole(data.role);
+        if (data.paidModel && typeof data.paidModel.serverNeonAvailable === 'boolean') {
+          const next: PaidModelPolicyStatus = data.paidModel;
+          setPaidModelStatus(previous => (previous?.updatedAt ?? '') > (next.updatedAt ?? '') ? previous : next);
+        }
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setServiceReady(false);
+      });
+  }, []);
   useEffect(() => {
-    let active = true;
-    const loadStatus = () => {
-      fetch('/api/status')
-        .then(r => (r.ok ? r.json() : Promise.reject()))
-        .then(data => {
-          if (!active) return;
-          setServiceReady(Boolean(data.ready));
-          setSupabaseEnabled(Boolean(data.supabaseConfigured));
-          if (data.role === 'admin' || data.role === 'user') setSessionRole(data.role);
-          if (data.paidModel && typeof data.paidModel.serverNeonAvailable === 'boolean') {
-            setPaidModelStatus(data.paidModel);
-          }
-        })
-        .catch(() => {
-          if (active) setServiceReady(false);
-        });
-    };
     loadStatus();
-    const onFocus = () => loadStatus();
-    window.addEventListener('focus', onFocus);
+    window.addEventListener('focus', loadStatus);
     const timer = window.setInterval(loadStatus, 60000);
     return () => {
-      active = false;
-      window.removeEventListener('focus', onFocus);
+      statusRequest.current?.abort();
+      window.removeEventListener('focus', loadStatus);
       window.clearInterval(timer);
     };
-  }, []);
+  }, [loadStatus]);
   useEffect(() => {
     if (view !== 'archive' || !supabaseEnabled) return;
     let active = true;
@@ -667,11 +674,12 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     !isRefining &&
     !isHumanizing &&
     !isSurgicalBusy &&
+    activeMode &&
     (activeMode.requiresNeonKey ? studioNeonAvailable : serviceReady === true),
   );
 
   const handleProcess = async () => {
-    if (!file || !canAnalyze) return;
+    if (!file || !canAnalyze || !activeMode) return;
     if (credits < GENERATE_COST) {
       setError(
         "Insufficient credits. You need 10 credits for a new generation.",
@@ -1085,13 +1093,15 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   }, []);
 
   const revisionBusy = isProcessing || isRefining || isHumanizing || importing || isSurgicalBusy || isFinalizing;
-  const runCostEstimate = estimateRunCostRange(activeMode.id, duration);
+  const runCostEstimate = activeMode ? estimateRunCostRange(activeMode.id, duration) : null;
   const modePicker = (
     <div className="settings-field">
       <div className="analysis-mode-buttons" role="group" aria-label="Analysis mode">
         {SWARM_MODE_OPTIONS.map(mode => {
-          const selected = activeMode.id === mode.id;
-          const unavailable = mode.requiresNeonKey && !studioNeonAvailable;
+          const selected = activeMode?.id === mode.id;
+          const disabledByAdmin = disabledModes.includes(mode.id);
+          const unavailable = disabledByAdmin || (mode.requiresNeonKey && !studioNeonAvailable);
+          const hint = disabledByAdmin ? 'Disabled by admin' : unavailable && paidModelStatus ? 'Requires Neon access' : mode.hint;
           return (
             <Button
               key={mode.id}
@@ -1101,16 +1111,14 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
             >
               <span className="mode-choice-text">
                 <strong>{mode.label}</strong>
-                {!manualMode && <small>{unavailable && paidModelStatus ? 'Requires studio setup' : mode.hint}</small>}
+                {(!manualMode || unavailable) && <small>{hint}</small>}
               </span>
               <span className="mode-choice-indicator" aria-hidden="true">{selected && <CheckCircle2 />}</span>
             </Button>
           );
         })}
       </div>
-      {manualMode && paidModelStatus && !studioNeonAvailable && (
-        <p className="field-hint">Mode 3 (B1) requires studio setup.</p>
-      )}
+      {!activeMode && <p className="field-hint">No analysis modes are available. Ask a Studio admin to enable a mode.</p>}
     </div>
   );
   const playingSegmentIndex = useMemo(() => {
@@ -1178,7 +1186,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         id: 'analyze-track',
         group: 'Analysis',
         label: result ? 'Analyze track again' : 'Analyze track',
-        hint: activeMode.label,
+        hint: activeMode?.label,
         disabled: !canAnalyze,
         run: () => void handleProcess(),
       });
@@ -1195,12 +1203,13 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     });
 
     SWARM_MODE_OPTIONS.forEach(mode => {
+      const disabledByAdmin = disabledModes.includes(mode.id);
       cmds.push({
         id: `mode-${mode.id}`,
         group: 'Pipeline Mode',
         label: `Switch pipeline to ${mode.label}`,
-        hint: mode.requiresNeonKey && !studioNeonAvailable ? 'Requires studio setup' : mode.hint,
-        disabled: revisionBusy || (mode.requiresNeonKey && !studioNeonAvailable),
+        hint: disabledByAdmin ? 'Disabled by admin' : mode.requiresNeonKey && !studioNeonAvailable ? 'Requires Neon access' : mode.hint,
+        disabled: revisionBusy || disabledByAdmin || (mode.requiresNeonKey && !studioNeonAvailable),
         run: () => selectSwarmMode(mode.id),
       });
     });
@@ -1319,12 +1328,13 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
 
     return cmds;
   }, [
-    activeMode.label,
+    activeMode?.label,
     annotationText,
     audioUrl,
     canAnalyze,
     copyToClipboard,
     diffChangeCount,
+    disabledModes,
     duration,
     file,
     globalMetadata,
@@ -1894,7 +1904,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
           </div>
         )}
       </div>
-      {view === 'workspace' && serviceReady === false && !activeMode.requiresNeonKey && <p className="service-notice">Standard analysis is unavailable. Ask the project owner to check the studio analysis service.</p>}
+      {view === 'workspace' && serviceReady === false && !activeMode?.requiresNeonKey && <p className="service-notice">Standard analysis is unavailable. Ask the project owner to check the studio analysis service.</p>}
       {error && (view !== 'workspace' || manualMode) && <div role="alert" className="error-notice">{error}</div>}
       {view === "guidelines" && <AnnotationGuidelines onOpenStudio={() => setView("workspace")} />}
       {view === 'archive' && <SectionContainer className="document-view"><RunHistory admin={isAdmin} /><h2>Saved annotations</h2><p>Annotations are saved in this browser. Unannotated imports expire after 24 hours. Successful analysis removes the stored audio and keeps the annotation.</p>
@@ -2015,6 +2025,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       </SectionContainer>}
       {view === 'workspace' && isAdmin && <AdminPaidModelControl status={paidModelStatus} onChange={setPaidModelStatus}
         disabled={revisionBusy} />}
+      {view === 'workspace' && isAdmin && <AdminGeminiKeyControl disabled={revisionBusy} onSelectionChange={loadStatus} />}
       {view === 'workspace' && isAdmin && <SwarmEvolutionPanel disabled={revisionBusy} />}
       <main
         id="workspace"
@@ -2024,7 +2035,8 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
       >
       <ManualMode
         modePicker={modePicker}
-        listeningModel={activeMode.requiresNeonKey ? GEMINI_NEON_MODEL : writingModel}
+        swarmMode={paidModelStatus ? activeMode?.id : undefined}
+        listeningModel={activeMode?.requiresNeonKey ? GEMINI_NEON_MODEL : writingModel}
         writingModel={writingModel}
         active={manualMode && view === 'workspace'}
         marksRequest={manualMarks}
@@ -2112,10 +2124,10 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
               {isProcessing ? <Activity aria-hidden="true" /> : <Sparkles aria-hidden="true" />}
               {isProcessing ? 'Analyzing…' : result ? 'Analyze again' : 'Analyze track'}
             </Button>
-            <div className="run-estimate-row" aria-label="Estimated analysis cost">
+            {runCostEstimate && <div className="run-estimate-row" aria-label="Estimated analysis cost">
               <span>Estimated analysis cost</span>
               <span className="run-estimate-cost">{runCostEstimate}</span>
-            </div>
+            </div>}
           </div>
 
           <Button className="guidance-button" disabled={revisionBusy} onClick={() => setGuidanceDialog("form")}>

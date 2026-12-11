@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { DEFAULT_SWARM_MODE, normalizeStudioMode, SWARM_MODE_OPTIONS, type StudioMode } from '../../shared/models';
-import { updateSwarmMode, type PaidModelPolicyStatus } from '../services/paidGemini';
+import { availableStudioModes, normalizeStudioMode, SWARM_MODE_OPTIONS, type StudioMode } from '../../shared/models';
+import { updateStudioModeAvailability, updateSwarmMode, type PaidModelPolicyStatus } from '../services/paidGemini';
 
 export function AdminPaidModelControl({
   status,
@@ -17,25 +17,22 @@ export function AdminPaidModelControl({
 
   if (!status) return null;
 
-  const activeMode = normalizeStudioMode(status.swarmMode) ?? DEFAULT_SWARM_MODE;
+  const disabledModes = status.disabledModes ?? [];
+  const availableModes = availableStudioModes(disabledModes, status.serverKeyConfigured);
+  const activeMode = availableModes.find(mode => mode.id === normalizeStudioMode(status.swarmMode)) ?? availableModes[0];
 
-  async function switchMode(mode: StudioMode) {
-    if (saving || disabled || mode === status?.swarmMode) return;
+  async function save(change: () => Promise<PaidModelPolicyStatus>) {
+    if (saving || disabled) return;
     setSaving(true);
     setError('');
     try {
-      const updated = await updateSwarmMode(mode);
-      onChange(updated);
+      onChange(await change());
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not update swarm mode.');
+      setError(cause instanceof Error ? cause.message : 'Could not update Studio mode settings.');
     } finally {
       setSaving(false);
     }
   }
-
-  const description = status.serverNeonAvailable
-    ? 'Mode 3 (B1) is available through the studio connection.'
-    : 'Set GEMINI_PAID_API_KEY in Vercel to enable Mode 3 (B1).';
 
   const updatedLabel =
     status.updatedAt && Number.isFinite(Date.parse(status.updatedAt))
@@ -48,28 +45,46 @@ export function AdminPaidModelControl({
         <div className="admin-paid-eyebrow">
           <ShieldCheck size={15} aria-hidden="true" />
           <span>Admin control</span>
-          <span className={`admin-paid-pill ${status.serverNeonAvailable ? 'is-on' : 'is-off'}`}>
-            {status.serverNeonAvailable ? 'Mode 3 ready' : 'Mode 3 unavailable'}
-          </span>
         </div>
-        <h2>Default analysis mode</h2>
-        <p>{description}</p>
+        <h2>Studio analysis modes</h2>
+        <p>Mode availability applies to everyone in Music Studio.</p>
+        <div className="admin-swarm-modes" role="group" aria-label="Mode availability">
+          {SWARM_MODE_OPTIONS.map(mode => {
+            const enabled = !disabledModes.includes(mode.id);
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                role="switch"
+                aria-checked={enabled}
+                aria-label={mode.label}
+                disabled={saving || disabled}
+                className={`admin-switch ${enabled ? 'is-on' : ''}`}
+                onClick={() => void save(() => updateStudioModeAvailability({ id: mode.id, enabled: !enabled }))}
+              >
+                <span className="admin-switch-track" aria-hidden="true"><span className="admin-switch-thumb" /></span>
+                <span>{mode.label}</span>
+              </button>
+            );
+          })}
+        </div>
         <div className="admin-swarm-modes" role="group" aria-label="Swarm orchestration mode">
           <span className="admin-swarm-label">Default mode:</span>
           {SWARM_MODE_OPTIONS.map(mode => (
             <button
               key={mode.id}
               type="button"
-              disabled={saving || disabled || (mode.requiresNeonKey && !status.serverNeonAvailable)}
-              aria-pressed={activeMode === mode.id}
+              disabled={saving || disabled || !availableModes.some(option => option.id === mode.id)}
+              aria-pressed={activeMode?.id === mode.id}
               title={mode.hint}
-              className={`admin-swarm-chip ${activeMode === mode.id ? 'is-active' : ''}`}
-              onClick={() => void switchMode(mode.id)}
+              className={`admin-swarm-chip ${activeMode?.id === mode.id ? 'is-active' : ''}`}
+              onClick={() => { if (status.swarmMode !== mode.id) void save(() => updateSwarmMode(mode.id)); }}
             >
               {mode.label}
             </button>
           ))}
         </div>
+        {!status.serverKeyConfigured && <p>Mode 3 requires a studio Gemini key with Neon access in Vercel.</p>}
         {updatedLabel && <small className="admin-paid-meta">{updatedLabel}</small>}
         {error && (
           <p role="alert" className="paid-gemini-error">

@@ -1263,6 +1263,32 @@ button.aces-brand {
   color: #FFB6C3;
 }
 
+.admin-key-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+  margin-top: 10px;
+}
+
+.admin-key-field {
+  display: grid;
+  gap: 4px;
+  width: min(100%, 270px);
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.admin-key-field :is(select, input) {
+  min-width: 0;
+  min-height: 40px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--panel-2);
+}
+
 .studio-shell {
   --studio-panel: #101827;
   --studio-inset: #0a111e;

@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import type { AnnotationSection, GlobalMetadata } from '../shared/annotationParser.js';
 import { GEMINI_EMBEDDING_MODEL } from '../shared/models.js';
-import { geminiApiKeys, paidGeminiApiKey } from './apiKeys.js';
+import { adminGeminiKeyContext, geminiApiKeys, paidGeminiApiKey } from './apiKeys.js';
 
 export function buildEmbeddingSummary(parsed: {
   sections: AnnotationSection[];
@@ -46,7 +46,7 @@ export async function embedText(
 ): Promise<number[] | null> {
   const trimmed = text.trim();
   if (!trimmed) return null;
-  const key = apiKey || geminiApiKeys()[0] || paidGeminiApiKey();
+  const key = adminGeminiKeyContext.getStore()?.key || apiKey || geminiApiKeys()[0] || paidGeminiApiKey();
   if (!key) return null;
   try {
     return await embedImpl(trimmed, key);
