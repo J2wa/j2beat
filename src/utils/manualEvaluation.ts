@@ -1,3 +1,4 @@
+import { vocalInstrumentTags } from '../../shared/vocalParts';
 import { displayTimestamp, timestampSeconds } from '../../shared/manualSegments';
 import { splitResearch } from '../../shared/research';
 import { hasLyricalTheme, LYRICS_UNAVAILABLE, isLyricsUnavailable } from '../../shared/goldenAnnotation';
@@ -5,14 +6,14 @@ import { globalTags, reconcileGeneratedMatrix } from '../../shared/globalMatrix'
 import { OUTRO_LABEL } from '../../shared/annotationSections';
 import { isSectionUnsure, parseAnnotation, serializeAnnotation, type GlobalMetadata } from './annotationForm';
 
-export const COMMON_INSTRUMENTS = ['Acoustic guitar', 'Electric guitar', 'Bass', 'Synth bass', 'Piano', 'Electric piano', 'Synthesizer', 'Drum kit', 'Kick', 'Snare', 'Shaker', 'Tambourine', 'Lead vocals', 'Backing vocals'];
+export const COMMON_INSTRUMENTS = ['Acoustic guitar', 'Electric guitar', 'Bass', 'Synth bass', 'Piano', 'Electric piano', 'Synthesizer', 'Drum kit', 'Kick', 'Snare', 'Shaker', 'Tambourine', 'Male lead vocals', 'Female lead vocals', 'Male backing vocals', 'Female backing vocals', 'Lead vocals', 'Backing vocals'];
 export const MOODS = ['Warm', 'Calm', 'Bright', 'Tense', 'Reflective', 'Energetic'];
 
 export const QUESTIONS = [
   { key: 'genreEraScene', tagKey: 'genreEraSceneTags', group: 0, label: 'Genre, Era & Scene', prompt: 'What style of music is it?', hint: 'Name the style and what you hear that supports it. Add the original release era and cultural scene when known.' },
   { key: 'tempoRhythmGroove', tagKey: 'tempoRhythmGrooveTags', group: 0, label: 'Tempo, Rhythm & Groove', prompt: 'How fast is it, and what is the rhythm like?', hint: 'State the tempo category in words and omit numeric BPM. Explain the pulse, accents, and groove.' },
   { key: 'harmonyChordsKey', tagKey: 'harmonyChordsKeyTags', group: 0, label: 'Harmony, Chords & Key', prompt: 'How do the chords feel?', hint: 'Describe how the chords move or feel. Name the key or progression only when verified.' },
-  { key: 'instrumentation', tagKey: 'instrumentationTags', group: 0, label: 'Instrumentation', prompt: 'Which parts carry the song?', hint: 'Explain what each tagged part does. Distinguish male-sounding and female-sounding vocal parts when clear.' },
+  { key: 'instrumentation', tagKey: 'instrumentationTags', group: 0, label: 'Instrumentation', prompt: 'Which parts carry the song?', hint: 'Explain what each tagged part does. Distinguish male and female vocal parts when clear.' },
   { key: 'playingStyle', tagKey: 'playingStyleTags', group: 0, label: 'Playing Style', prompt: 'How are the main parts played?', hint: 'Soft fingerpicking, with steady shaker hits.' },
   { key: 'vocal', tagKey: 'vocalTags', group: 1, label: 'Vocal Expression', prompt: 'What does the singing sound like?', hint: 'A close, quiet lead with harmony in the chorus.' },
   { key: 'lyrics', tagKey: 'lyricsTags', group: 1, label: 'Lyrical Evocation', prompt: 'What are the lyrics about?', hint: 'Summarize the theme in your own words, whatever language is sung. If you are unsure, enter the song title and artist so Google Search can help complete the write-up.' },
@@ -90,7 +91,7 @@ export function prepareManualDraft(text: string, sheet: ManualSheet, useAudio: b
       ? generated.description || missing('No write-up was returned for this section')
       : missing('Add notes about what you heard in this section');
     return {
-      startTime: row.start, type: row.type, instruments: row.instruments, vibe: row.vibe, melody: row.melody,
+      startTime: row.start, type: row.type, instruments: vocalInstrumentTags([row.parts, row.vocals].join('. '), row.instruments), vibe: row.vibe, melody: row.melody,
       description, isUnsure: isSectionUnsure(row.instruments, description),
     };
   });

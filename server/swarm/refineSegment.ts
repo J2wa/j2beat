@@ -1,3 +1,4 @@
+import { vocalInstrumentTags } from '../../shared/vocalParts.js';
 import { lintAnnotation, type AnnotationLintReport } from '../../shared/annotationLint.js';
 import { parseAnnotation, serializeAnnotation, type AnnotationSection } from '../../shared/annotationParser.js';
 import { OUTRO_LABEL, SECTION_NAMING_RULES, SECTION_TYPES } from '../../shared/annotationSections.js';
@@ -146,6 +147,7 @@ export async function refineSingleSegment(
     melody: typeof raw.melody === 'string' ? raw.melody.trim() : target.melody,
     isUnsure: false,
   };
+  updatedSection.instruments = vocalInstrumentTags(updatedSection.description, updatedSection.instruments);
   updatedSection.isUnsure =
     updatedSection.instruments.includes('?') ||
     /uncertain|possibly|likely/i.test(updatedSection.instruments + ' ' + updatedSection.description);

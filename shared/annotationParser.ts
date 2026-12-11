@@ -1,3 +1,4 @@
+import { vocalInstrumentTags } from './vocalParts.js';
 import { attachResearch, splitResearch, type ResearchReport } from './research.js';
 import { OUTRO_LABEL } from './annotationSections.js';
 
@@ -132,6 +133,33 @@ export function parseAnnotation(source: string) {
   return { sections, globalMetadata };
 }
 
+// Update only Instruments in each timeline block. Keep original Markdown,
+// unrelated fields, song research, and timestamps intact.
+export function qualifyTimelineVocals(source: string): string {
+  const { annotation } = splitResearch(source);
+  const globalStart = annotation.search(GLOBAL_BOUNDARY);
+  const timeline = globalStart < 0 ? annotation : annotation.slice(0, globalStart);
+  const starts = [...timeline.matchAll(new RegExp(START_TIME_FIELD.source, 'gim'))];
+  if (!starts.length) return source;
+  const blocks = starts.map((start, index) => {
+    const block = timeline.slice(start.index, starts[index + 1]?.index);
+    const fields = readFields(block, sectionFields);
+    const tags = fields.get('Instruments') ?? '';
+    const next = vocalInstrumentTags(fields.get('Narrative Description') || fields.get('Description') || '', tags);
+    if (next === tags) return block;
+    const field = /^([ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?(?:\*\*)?Instruments(?:\*\*)?:(?:\*\*)?)[^\r\n]*/im;
+    const match = field.exec(block);
+    if (!match) return block.trimEnd() + '\n- **Instruments:** ' + next + '\n\n';
+    const valueStart = match.index + match[1].length;
+    const rest = block.slice(valueStart);
+    // readFields also supports a list continued on the following line.
+    const offset = tags ? rest.indexOf(tags) : 0;
+    if (offset < 0) return block;
+    return block.slice(0, valueStart) + ' ' + next + rest.slice(offset + tags.length);
+  });
+  return timeline.slice(0, starts[0].index) + blocks.join('') + source.slice(timeline.length);
+}
+
 export function ensureFinalOutro(text: string): string {
   const { annotation, research, audioQaIncomplete } = splitResearch(text);
   const globalStart = annotation.search(GLOBAL_BOUNDARY);
@@ -160,7 +188,7 @@ export function serializeAnnotation(
         `- **Start Time:** ${section.startTime || '0:00'}`,
         `- **Section Type:** ${index === sections.length - 1 && section.type.toLowerCase() !== OUTRO_LABEL ? OUTRO_LABEL : section.type}`,
         `- **Narrative Description:** ${section.description}`,
-        `- **Instruments:** ${section.instruments}`,
+        `- **Instruments:** ${vocalInstrumentTags(section.description, section.instruments)}`,
         `- **Vibe Tags:** ${section.vibe}`,
         `- **Melody:** ${section.melody}`,
       ].join('\n'),

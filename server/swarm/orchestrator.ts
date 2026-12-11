@@ -1,3 +1,4 @@
+import { describesVocalTag } from '../../shared/vocalParts.js';
 import { GLOBAL_FIELDS, serializeAnnotation, type AnnotationSection, type GlobalMetadata } from '../../shared/annotationParser.js';
 import { GLOBAL_MATRIX_FIELDS, globalTags, mentionsGlobalTag } from '../../shared/globalMatrix.js';
 import { SECTION_NAMING_RULES } from '../../shared/annotationSections.js';
@@ -27,7 +28,7 @@ You receive:
 
 YOUR JOB:
 - Reconcile all specialist notes and DSP measurements into ONE cohesive, accurate, natural-sounding music annotation returned strictly as JSON.
-- No raw audio is attached to your call: never invent instruments, keys, chords, lyrics, or other musical details absent from the specialist evidence or grounded research. For Global Instrumentation, preserve clearly supported male-sounding and female-sounding vocal roles from the listening evidence. Never infer a singer's identity or actual gender.
+- No raw audio is attached to your call: never invent instruments, keys, chords, lyrics, or other musical details absent from the specialist evidence or grounded research. In each applicable field, preserve clearly supported male and female vocal roles from the listening evidence. Never infer a singer's identity or actual gender.
 - Preserve uncertainty honestly. If specialists conflict or express doubt, record lower segmentConfidence ("medium" or "low") and explain why.
 - Follow every Golden Annotation & Natural Writing rule below:
 
@@ -50,7 +51,7 @@ OUTPUT FORMAT (return valid JSON ONLY):
       "startTime": "0:00",
       "type": "intro",
       "description": "Standalone 1-2+ crisp natural sentences explaining each tagged part's role, playing technique, interactions, changes, and what creates the feel.",
-      "instruments": "Acoustic guitar, Lead vocals",
+      "instruments": "Acoustic guitar, Female lead vocals",
       "vibe": "Warm, Intimate",
       "melody": "One complete sentence about an eligible instrumental melody, or empty string."
     }
@@ -62,7 +63,7 @@ OUTPUT FORMAT (return valid JSON ONLY):
     "tempoRhythmGroove": "explicit tempo class in words with no numeric BPM, then explain pulse, accents, subdivisions and interplay",
     "harmonyChordsKeyTags": "",
     "harmonyChordsKey": "",
-    "instrumentationTags": "comma-separated part names, including each clearly audible male-sounding or female-sounding vocal role",
+    "instrumentationTags": "comma-separated part names, including each clearly audible male or female vocal role",
     "instrumentation": "",
     "playingStyleTags": "",
     "playingStyle": "",
@@ -91,7 +92,7 @@ CRITICAL:
 - Start first section at "0:00". Preserve every section interval from Structure Specialist in chronological order. No interval > 60s.
 - No parentheses anywhere in descriptions or prose (except markdown citation links like [1](https://...)).
 - Every tagged instrument in a section MUST be explained in its description, and every instrument named in the description MUST be in Instruments.
-- Use role-only vocal labels in timeline sections. For Global Instrumentation, follow the audible vocal-part distinctions in the whole-song checklist.
+- Preserve each supported vocal label in both the timeline and Global Instrumentation tags and descriptions.
 - Final section description MUST describe how the recording actually ends.`;
 
 function alignSpecialistBundle(bundle: SwarmListeningBundle) {
@@ -273,7 +274,8 @@ export async function synthesizeWithOrchestrator(
         ? specialistTags
         : specialistTags && typeof specialistTags === 'object' && 'tags' in specialistTags ? specialistTags.tags : [];
       const description = globalMetadata[descriptionKey] ?? '';
-      const supported = candidates.filter(tag => mentionsGlobalTag(description, tag));
+      const supported = candidates.filter(tag => mentionsGlobalTag(description, tag) ||
+        (descriptionKey === 'instrumentation' && describesVocalTag(description, tag)));
       globalMetadata[tagKey] = globalTags([...globalTags(globalMetadata[tagKey]), ...supported].join(', ')).join(', ');
     }
 

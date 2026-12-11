@@ -86,8 +86,8 @@ const brokenDraft =
 
 - **Start Time:** 0:04
 - **Section Type:** verse
-- **Narrative Description:** Female singer delivers warm phrasing (with gentle vibrato) over acoustic guitar.
-- **Instruments:** Female vocals, Lead vocals, Acoustic guitar
+- **Narrative Description:** Female lead singer delivers warm phrasing (with gentle vibrato) over acoustic guitar.
+- **Instruments:** Female lead vocals, Lead vocals, Acoustic guitar
 - **Vibe Tags:** Intimate
 
 - **Start Time:** 1:18
@@ -104,9 +104,9 @@ Global Musical Matrix
 const initialReport = lintAnnotation(brokenDraft, 100);
 assert.ok(initialReport.issues.some(i => i.code === 'FIRST_NOT_ZERO'));
 assert.ok(initialReport.issues.some(i => i.code === 'SEGMENT_OVER_60S'));
-assert.ok(initialReport.issues.some(i => i.code === 'GENDERED_INSTRUMENT_TAG'));
+assert.ok(!initialReport.issues.some(i => i.code === 'GENDERED_INSTRUMENT_TAG'));
 assert.ok(initialReport.issues.some(i => i.code === 'PARENTHESES_USED'));
-assert.ok(initialReport.issues.some(i => i.code === 'VOCAL_GENDER_GUESS'));
+assert.ok(!initialReport.issues.some(i => i.code === 'VOCAL_GENDER_GUESS'));
 assert.ok(initialReport.issues.some(i => i.code === 'MISSING_TEMPO_BUCKET'));
 
 const parensIssue = initialReport.issues.find(i => i.code === 'PARENTHESES_USED' && i.segmentIndex === undefined)!;
@@ -116,7 +116,7 @@ assert.ok(singleFix.text.includes('[1](https://example.test/ref)'));
 assert.ok(!singleFix.text.includes('(modern intimate recording)'));
 
 const fixAll = applyAllSafeLintFixes(brokenDraft, initialReport.issues, 100, SAMPLE_FINGERPRINT);
-assert.ok(fixAll.fixedCount >= 5);
+assert.ok(fixAll.fixedCount >= 4);
 const fixedReport = lintAnnotation(fixAll.text, 100);
 assert.ok(fixedReport.score > initialReport.score, `Expected score improvement (${initialReport.score} -> ${fixedReport.score})`);
 assert.ok(!fixedReport.issues.some(i => i.code === 'FIRST_NOT_ZERO'));
@@ -126,7 +126,7 @@ assert.ok(!fixedReport.issues.some(i => i.code === 'PARENTHESES_USED'));
 assert.ok(!fixedReport.issues.some(i => i.code === 'MISSING_TEMPO_BUCKET'));
 const parsedFixed = parseAnnotation(fixAll.text);
 assert.equal(parsedFixed.sections[0].startTime, '0:00');
-assert.equal(parsedFixed.sections[0].instruments, 'Lead vocals, Acoustic guitar');
+assert.equal(parsedFixed.sections[0].instruments, 'Acoustic guitar, Female lead vocals');
 assert.equal(parsedFixed.sections[1].startTime, '0:42', 'Split should snap to novelty peak inside window');
 assert.ok((parsedFixed.globalMetadata.tempoRhythmGrooveTags ?? '').includes('Upbeat'));
 assert.equal(splitResearch(fixAll.text).research?.status, 'grounded');

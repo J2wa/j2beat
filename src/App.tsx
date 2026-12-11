@@ -1,3 +1,4 @@
+import { vocalInstrumentTags } from '../shared/vocalParts';
 import { AdminPaidModelControl } from './components/AdminPaidModelControl';
 import { SwarmEvolutionPanel } from './components/SwarmEvolutionPanel';
 import { DiffRevisionViewer, type RevisionSnapshot } from './components/DiffRevisionViewer';
@@ -406,8 +407,12 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   sectionsRef.current = sections;
   const parseSections = useCallback((text: string) => {
     const parsed = parseAnnotation(text);
-    setSections(parsed.sections);
-    setGlobalMetadata(parsed.globalMetadata);
+    setSections(parsed.sections.map(section => ({
+      ...section, instruments: vocalInstrumentTags(section.description, section.instruments),
+    })));
+    setGlobalMetadata({...parsed.globalMetadata, instrumentationTags: vocalInstrumentTags(
+      parsed.globalMetadata.instrumentation ?? '', parsed.globalMetadata.instrumentationTags ?? '',
+    )});
   }, []);
 
   const commitAnnotationChange = useCallback(
@@ -2312,7 +2317,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                               descLabel: "Instrumentation *",
                               tagPlaceholder: "Examples: guitar, bass, drums, piano, horns (comma-separated)",
                               descPlaceholder: "Describe the role, contributions, and interplay of the instruments...",
-                              help: "Explain every tagged part’s role. Distinguish male-sounding and female-sounding lead or backing vocals when clear, and describe their roles when the sound is ambiguous."
+                              help: "Explain every tagged part’s role. Distinguish male and female lead or backing vocals when clear, and describe their roles when the sound is ambiguous."
                             },
                             {
                               id: "playingStyle",

@@ -1,7 +1,7 @@
 import { lintAnnotation, type AnnotationLintReport } from '../../shared/annotationLint.js';
 import { serializeAnnotation, type AnnotationSection, type GlobalMetadata } from '../../shared/annotationParser.js';
 import { SECTION_TYPES } from '../../shared/annotationSections.js';
-import { GLOBAL_MATRIX_PROSE_RULE, GLOBAL_VOCAL_PARTS_RULE } from '../../shared/goldenAnnotation.js';
+import { GLOBAL_MATRIX_PROSE_RULE, VOCAL_PARTS_RULE } from '../../shared/goldenAnnotation.js';
 import { displayTimestamp, timestampSeconds } from '../../shared/manualSegments.js';
 import { GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type ModelId, type SwarmMode } from '../../shared/models.js';
 import type { ResearchReport } from '../../shared/research.js';
@@ -27,7 +27,7 @@ Allowed patch objects:
 Rules:
 - Fix every lint error/warning where audio evidence supports it (e.g., missing instrument role, unapproved label, missing ending cue in final row, cliché phrases, repeated openings, wrong boundary timing).
 - Keep the final row labeled Outro and preserve the observed ending. For any changed global field, state the tempo class in Tempo, Rhythm & Groove and explicitly name and explain the matching tags. Update both tags and prose when necessary. ${GLOBAL_MATRIX_PROSE_RULE}
-- Never invent facts or infer vocal identity. ${GLOBAL_VOCAL_PARTS_RULE}
+- Never invent facts or infer vocal identity. ${VOCAL_PARTS_RULE}
 - If the draft already matches the audio accurately, return {"patches":[]}.`;
 
 function sortAndValidateSections(sections: AnnotationSection[], durationSec: number): boolean {
