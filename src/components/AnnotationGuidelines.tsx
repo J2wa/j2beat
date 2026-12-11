@@ -22,7 +22,7 @@ const globalChecks = [
   ['Mix & Production', 'Describe where the sounds sit, which parts are up front, how wide or dry the mix sounds, and any audible effects or movement across the stereo field.'],
   ['Sonic Fidelity', 'Describe audio quality through what you hear, such as clarity, noise, distortion, or a part being masked.'],
   ['Vocal Expression', 'Describe pitch range, timbre, and delivery. Note audible processing, ad-libs, runs, and changes in delivery when relevant. Identify vocal roles without guessing gender or identity.'],
-  ['Lyrical Evocation', `${LYRICAL_EVOCATION_RULE} For an instrumental, also enter exactly N/A in Vocal Expression and leave both tag lists empty.`],
+  ['Lyrical Evocation', `${LYRICAL_EVOCATION_RULE} For an instrumental, also enter exactly N/A in Vocal Expression and use instrumental status tags.`],
 ] as const;
 
 const labelComparisons = [
@@ -63,7 +63,7 @@ export function AnnotationGuidelines({onOpenStudio}: {onOpenStudio: () => void})
           <strong>Example narrative</strong> — The acoustic guitar fingerpicks a rising figure beneath the lead vocal. A shaker enters on the backbeat, giving the passage a steadier pulse.
         </p>
         <h3 className="font-semibold">Whole-song requirements</h3>
-        <p>Summarize each field in one or two sentences when enough. Include at least two distinct tags when supported, and add more if other details fit the recording.</p>
+        <p>Summarize each field in one or two sentences when enough. Include at least two distinct tags per field, using listening notes and verified research, and add more if other details fit the recording.</p>
         <ReferenceList items={globalChecks} />
         <h3 className="mt-3 font-semibold">Before you submit</h3>
         <ul className="muted mt-2 list-disc space-y-1 pl-5">

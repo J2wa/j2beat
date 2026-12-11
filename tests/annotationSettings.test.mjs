@@ -30,7 +30,7 @@ assert.equal((await invoke({...body,audioDuration:NaN})).statusCode,400);
 const wholeSong = await invoke({...body,action:'suggest-global'});
 assert.equal(wholeSong.statusCode,200);
 assert.equal(wholeSong.body.text,'{"suggestions":{}}');
-assert.deepEqual(calls[3],['suggest-global',body.audio,45,'gemini-2.5-flash']);
+assert.deepEqual(calls[3],['suggest-global',body.audio,45,'gemini-2.5-flash',undefined,'Song.wav']);
 assert.equal((await invoke({...body,action:'suggest-global',audioDuration:0})).statusCode,400);
 console.log('Passed template-free analysis/refinement settings, ignored stale profile fields, correct model argument forwarding, and retained settings validation.');
 
@@ -39,6 +39,7 @@ const assembled=[];
 globalThis.settingsGeneration=async(request,duration)=>{assembled.push({request,duration});return {text:'annotation'};};
 const annotationFile=new URL('../server/annotation.ts',import.meta.url);
 const annotationSource=readFileSync(annotationFile,'utf8')
+ .replace("import { completeGlobalMatrix } from './completeGlobalMatrix.js';", 'const completeGlobalMatrix=async(text)=>text;')
  .replace('import { generateMusicAnnotation } from "./musicPipeline.js";', 'const generateMusicAnnotation=globalThis.settingsGeneration;')
  .replace(/from (["'])(\.{1,2}\/[^"']+)\.js\1/g,(_,quote,path)=>'from '+JSON.stringify(new URL(path+'.ts',annotationFile).href));
 const annotationJs=ts.transpileModule(annotationSource,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;

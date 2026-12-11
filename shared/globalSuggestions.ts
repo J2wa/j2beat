@@ -1,8 +1,8 @@
-import { reconcileGeneratedMatrix, globalTags } from './globalMatrix.js';
+import { reconcileGeneratedMatrix, globalTags, mentionsGlobalTag, unavailableFieldTags } from './globalMatrix.js';
 import { VOCAL_PARTS_RULE, LYRICAL_LISTENING_RULE, LYRICS_UNAVAILABLE, TEMPO_BUCKETS, isLyricsUnavailable } from './goldenAnnotation.js';
 
 export const GLOBAL_SUGGESTION_FIELDS = {
-  genreEraScene: 'A plausible broad genre and the audible features that support it. Era and cultural scene require reliable context unavailable in this listening-only pass.',
+  genreEraScene: 'A plausible broad genre and the audible features that support it. Use era and cultural scene only when verified song research supports them.',
   tempoRhythmGroove: `Describe pace, pulse, accents, and how the parts create the groove. State the supported tempo bucket in the description and tags: ${TEMPO_BUCKETS.join(' / ')}. Omit numeric BPM from the notes and tags.`,
   harmonyChordsKey: 'Tonal color, chord movement, stability, or tension and release. Exact keys or progressions require reliable confirmation.',
   instrumentation: `Recognizable sound sources and their roles across the arrangement. ${VOCAL_PARTS_RULE}`,
@@ -11,8 +11,8 @@ export const GLOBAL_SUGGESTION_FIELDS = {
   emotionVibeSetting: 'Perceived mood, the audible parts or playing choices that create it, and how it changes across the song. Include a fitting listening setting when supported.',
   mix: 'Relative levels, placement, space, and audible effects. Avoid guessing equipment or studio methods.',
   fidelity: 'Audible clarity, noise, distortion, or masking.',
-  vocal: 'Audible register, pitch range, timbre, and phrasing. Omit when absent. Never infer gender or identity.',
-  lyrics: `${LYRICAL_LISTENING_RULE} Return this field with empty tags when the answer is "${LYRICS_UNAVAILABLE}" or "N/A", even if other uncertain fields are omitted.`,
+  vocal: 'Audible register, pitch range, timbre, and phrasing. Use N/A for an instrumental. Never infer gender or identity.',
+  lyrics: `${LYRICAL_LISTENING_RULE} Use the appropriate status tags when the answer is "${LYRICS_UNAVAILABLE}" or "N/A", even if other uncertain fields are omitted.`,
 } as const;
 
 export type GlobalSuggestionField = keyof typeof GLOBAL_SUGGESTION_FIELDS;
@@ -31,8 +31,9 @@ export function parseGlobalSuggestions(text: string): GlobalSuggestions {
     if (!candidate || typeof candidate.notes !== 'string' || !Array.isArray(candidate.tags)) continue;
     const notes = candidate.notes.replace(/\s+/g, ' ').trim();
     if (!notes || notes.length > 1200) continue;
-    if (field === 'lyrics' && isLyricsUnavailable(notes)) {
-      suggestions.lyrics = {notes: LYRICS_UNAVAILABLE, tags: []};
+    const statusTags = unavailableFieldTags(field, notes);
+    if (statusTags) {
+      suggestions[field] = {notes: isLyricsUnavailable(notes) ? LYRICS_UNAVAILABLE : notes, tags: statusTags};
       continue;
     }
     const tags = new Map<string, string>();
@@ -48,7 +49,7 @@ export function parseGlobalSuggestions(text: string): GlobalSuggestions {
       const instrumentation = reconcileGeneratedMatrix({instrumentation: notes, instrumentationTags: [...tags.values()].join(', ')});
       suggestions[field] = {notes, tags: globalTags(instrumentation.instrumentationTags)};
     } else {
-      suggestions[field] = {notes, tags: [...tags.values()]};
+      suggestions[field] = {notes, tags: globalTags([...tags.values()].join(', ')).filter(tag => mentionsGlobalTag(notes, tag))};
     }
   }
   if (Object.keys(raw).length && !Object.keys(suggestions).length) throw Error('No readable whole-song suggestions');

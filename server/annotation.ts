@@ -1,3 +1,4 @@
+import { completeGlobalMatrix } from './completeGlobalMatrix.js';
 import { INPUT_LANGUAGE_RULES } from '../shared/inputLanguage.js';
 import { splitResearch } from '../shared/research.js';
 import { DEFAULT_MODEL, type ModelId } from '../shared/models.js';
@@ -40,6 +41,7 @@ export async function annotateAudio(
   const wholeDuration = audioDuration > 0 ? Math.floor(audioDuration) : 0;
   const durationStr = wholeDuration ? `${Math.floor(wholeDuration / 60)}:${(wholeDuration % 60).toString().padStart(2, "0")}` : "";
 
+  const deadline = Date.now() + 288000;
   const response = await generateMusicAnnotation({
     model,
     contents: [
@@ -67,7 +69,9 @@ export async function annotateAudio(
   }, wholeDuration);
 
   if (!response.text?.trim()) throw new Error("Empty annotation response");
-  return response.text;
+  return completeGlobalMatrix(response.text, {model, deadline, evidence: {
+    sections: parseAnnotation(response.text).sections, guidance: creativeGuidance,
+  }, audio: {data: base64Data, mimeType}});
 }
 
 export async function refineAnnotation(
@@ -91,6 +95,7 @@ export async function refineAnnotation(
   const fixedStarts = preserveSectionStarts
     ? parseAnnotation(previousResult).sections.map(section => timestampSeconds(section.startTime))
     : undefined;
+  const deadline = Date.now() + 288000;
   const response = await generateMusicAnnotation({
     model,
     contents: [
@@ -117,7 +122,10 @@ export async function refineAnnotation(
   }, wholeDuration, undefined, undefined, fixedStarts);
 
   if (!response.text?.trim()) throw new Error("Empty refinement response");
-  return response.text;
+  if (preserveSectionStarts) return response.text;
+  return completeGlobalMatrix(response.text, {model, deadline, evidence: {
+    sections: parseAnnotation(response.text).sections, feedback, guidance: creativeGuidance,
+  }, audio: {data: base64Data, mimeType}});
 }
 
 import { runSwarmAnnotation } from "./swarm/pipeline.js";

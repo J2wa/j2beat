@@ -14,12 +14,12 @@ for (const prompt of [SYSTEM_PROMPT, MANUAL_MODE_PROMPT]) {
   assert.match(prompt, /Aim for one or two sentences when enough/);
   assert.match(prompt, /three to five complete sentences when a shorter summary would lose important, track-specific observations/);
   assert.match(prompt, /Omit numeric BPM from both the description and tags/);
-  assert.match(prompt, /Include at least two distinct tags for every applicable field/);
+  assert.match(prompt, /Include at least two distinct tags for every Global Matrix field/);
   assert.match(prompt, /Every tag must be explicitly named and explained/);
   assert.match(prompt, /Male lead vocals, Female lead vocals/);
   assert.match(prompt, /each voice paired with its own role/);
   assert.match(prompt, /one complete sentence describing the memorable melodic phrase/);
-  assert.match(prompt, /exactly N\/A.*leave their tag lists empty/);
+  assert.match(prompt, /exactly N\/A.*identify the instrumental status/);
 }
 const text = `Timeline Sections
 - **Start Time:** 0:00

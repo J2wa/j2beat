@@ -1,3 +1,4 @@
+import {GLOBAL_SUGGESTION_FIELDS} from '../shared/globalSuggestions.ts';
 import assert from 'node:assert/strict';
 import {parseMusicSuggestions,addConfirmedInstrument} from '../shared/musicSuggestions.js';
 import {suggestGlobalMusic,suggestMusic} from '../server/musicSuggestions.js';
@@ -33,7 +34,7 @@ const wholeSong = JSON.stringify({suggestions: {
   songTitle: {notes: 'Unverified title', tags: ['Unverified']},
 }});
 const cleanedWholeSong = {
-  playingStyle: {notes: 'The guitar picks separate notes.', tags: ['Picking']},
+  playingStyle: {notes: 'The guitar picks separate notes.', tags: []},
   instrumentation: {notes: 'Bass supports the picked line.', tags: []},
 };
 assert.deepEqual(parseGlobalSuggestions(wholeSong), cleanedWholeSong);
@@ -45,16 +46,20 @@ assert.deepEqual(parseGlobalSuggestions(JSON.stringify({suggestions: {tempoRhyth
   tags: ['Upbeat', 'Steady'],
 }});
 assert.deepEqual(parseGlobalSuggestions('{"suggestions":{"lyrics":{"notes":"lyrics unavailable.","tags":["Heartbreak"]}}}'),
-  {lyrics: {notes: 'Lyrics unavailable', tags: []}});
+  {lyrics: {notes: 'Lyrics unavailable', tags: ['Lyrics unavailable', 'Theme unverified']}});
 assert.deepEqual(parseGlobalSuggestions('{"suggestions":{}}'), {});
 assert.throws(() => parseGlobalSuggestions('{"suggestions":[]}'));
 assert.throws(() => parseGlobalSuggestions('{"suggestions":{"mix":{"notes":"","tags":[]}}}'));
 const requests: {request: any; options: any}[] = [];
+const fullSuggestions = Object.fromEntries(Object.keys(GLOBAL_SUGGESTION_FIELDS).map(key =>
+  [key, {notes: 'A slow and steady pulse.', tags: ['Slow','Steady']}]));
+let searches = 0;
 const wholeSongResult = await suggestGlobalMusic({data:'YWJj',type:'audio/wav'},120.7,DEFAULT_MODEL,async (request, options) => {
   requests.push({request, options});
-  return {text: requests.length === 1 ? 'unreadable' : wholeSong};
-});
-assert.deepEqual(parseGlobalSuggestions(wholeSongResult), cleanedWholeSong);
+  return {text: requests.length === 1 ? wholeSong : JSON.stringify({suggestions: fullSuggestions})};
+}, 'song.wav', async () => { searches++; return {status:'unverified',message:'',summary:'',queries:[],sources:[]}; });
+assert.equal(searches,1);
+assert.deepEqual(parseGlobalSuggestions(wholeSongResult), fullSuggestions);
 assert.equal(requests.length, 2);
 assert.equal(requests[0].options.audioFiles, requests[1].options.audioFiles);
 assert.equal(requests[0].request.contents[0].parts[1].inlineData, requests[1].request.contents[0].parts[1].inlineData);

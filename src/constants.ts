@@ -213,7 +213,7 @@ Describe the voice(s) present: audible register and pitch range (low/mid/high), 
 
 ### ## 21. Lyrical Evocation Tags
 
-Tag themes supported by understood lyrics or verified song research, regardless of lyric language. Leave tags empty when lyrics are unavailable or the track is instrumental.
+Tag themes supported by understood lyrics or verified song research, regardless of lyric language. Use the appropriate status tags when lyrics are unavailable or the track is instrumental.
 * **Format:** Comma-separated everyday words or short natural phrases. No fixed word count; no full sentences.
 * *Example:* Love, Heartbreak, Relationship problems, Loss, Storytelling
 

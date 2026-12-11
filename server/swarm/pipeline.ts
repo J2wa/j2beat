@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { completeGlobalMatrix } from '../completeGlobalMatrix.js';
 import { GEMINI_FLASH_LITE_MODEL, GEMINI_HYDROGEN_MODEL, GEMINI_NEON_MODEL, type ModelId, type SwarmMode } from '../../shared/models.js';
 import { musicProseFields } from '../../shared/musicHumanizer.js';
 import { finishGeneratedAnnotation } from '../../shared/globalMatrix.js';
@@ -10,24 +10,12 @@ import { geminiApiKeys, geminiKeysForModel } from '../apiKeys.js';
 import { reportProgress } from '../progress.js';
 import { GeminiAudioFiles, generateWithFallback } from '../providers.js';
 import { researchSong, researchSongWithUsage, unavailableResearch } from '../songResearch.js';
-import { getCachedSongResearch, saveInitialRun, setCachedSongResearch } from '../supabase.js';
+import { saveInitialRun } from '../supabase.js';
 import { emptyTokenUsage, estimateCallCostUsd, sumTokenUsage } from '../tokenPricing.js';
 import { synthesizeWithOrchestrator } from './orchestrator.js';
 import { runAudioPatchCritic } from './patchCritic.js';
 import { retrieveSwarmContext } from './retriever.js';
 import { runListeningSwarm } from './specialists.js';
-
-function researchCacheKey(songHint: string, clues: string, guidance: string): string {
-  const normalized = [songHint, clues, guidance]
-    .join('|')
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/\.[a-z0-9]{2,4}$/i, '')
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
-    .trim();
-  if (!normalized) return '';
-  return createHash('sha256').update(`lyrical-research-v2:${normalized}`).digest('hex').slice(0, 32);
-}
 
 export async function runSwarmAnnotation(
   params: {
@@ -85,18 +73,9 @@ export async function runSwarmAnnotation(
     const allCalls: ModelCallCost[] = [...bundle.calls];
     const modelsUsed: Record<string, string> = { ...bundle.modelsUsed };
 
-    // 2. Song Research (Supabase cache first -> Flash-Lite + Google Search).
+    // 2. Fresh version-specific Google Search for every annotation.
     let songResearch: ResearchReport = unavailableResearch();
-    const cacheKey = researchCacheKey(
-      params.songHint || '',
-      bundle.global.songClues || '',
-      params.creativeGuidance || '',
-    );
-    const cachedResearch = cacheKey ? await getCachedSongResearch(cacheKey) : null;
-    if (cachedResearch) {
-      songResearch = cachedResearch;
-      modelsUsed.research = 'supabase-cache';
-    } else if (Date.now() + 25000 < deadline) {
+    {
       reportProgress('Searching Google for song context');
       const searchStart = Date.now();
       const researchModel = geminiApiKeys().length === 0 && geminiKeysForModel(GEMINI_NEON_MODEL).length > 0
@@ -127,7 +106,7 @@ export async function runSwarmAnnotation(
             lyricalEvocation: bundle.global.lyricalEvocation,
             isInstrumental: bundle.global.isInstrumental,
           },
-          Math.min(deadline - 65000, Date.now() + 25000),
+          Math.min(deadline, Date.now() + 25000),
         );
         const actualResearchModel = researchModelUsed || researchModel;
         modelsUsed.research = actualResearchModel;
@@ -138,9 +117,7 @@ export async function runSwarmAnnotation(
           costUsd: estimateCallCostUsd(actualResearchModel, researchUsage),
           durationMs: Date.now() - searchStart,
         });
-        if (cacheKey && songResearch.status === 'grounded') {
-          await setCachedSongResearch(cacheKey, songResearch);
-        }
+
       } catch {
         songResearch = unavailableResearch();
       }
@@ -265,6 +242,16 @@ export async function runSwarmAnnotation(
 
     const estimate = params.fingerprint?.estimatedBpm;
     finalText = finishGeneratedAnnotation(finalText, estimate?.confidence === 'high' ? estimate.bpm : undefined);
+    finalText = await completeGlobalMatrix(finalText, {
+      model: orch.modelUsed as ModelId, evidence: { global: bundle.global, intervals: bundle.instruments }, research: songResearch, deadline: deadline + 48000,
+    }, async (request, options) => {
+      const started = Date.now();
+      const result = await generateWithSharedFiles(request, {...options, fallbackKeys: geminiKeysForModel(GEMINI_NEON_MODEL)});
+      const usage = result.usage ?? emptyTokenUsage();
+      const model = result.modelUsed ?? request.model;
+      allCalls.push({agent: 'global_tag_review', model, usage, costUsd: estimateCallCostUsd(model, usage), durationMs: Date.now() - started});
+      return result;
+    });
     const finalLintReport = lintAnnotation(finalText, duration, retrieved.playbook.clicheBlocklist);
     const totals = sumTokenUsage(allCalls);
 

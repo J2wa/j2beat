@@ -72,7 +72,7 @@ export default async function handler(req: any, res: any) {
    const payload = await geminiKeyContext.run(access.geminiKey, () => progressContext.run(stage => {if(streaming) emit({stage});}, async () => {
     switch (b.action) {
      case 'suggest': return { text: await suggestMusic(b.audio,b.audioDuration,requestedModel,b.suggestionStarts) };
-     case 'suggest-global': return { text: await suggestGlobalMusic(b.audio,b.audioDuration,requestedModel) };
+     case 'suggest-global': return { text: await suggestGlobalMusic(b.audio,b.audioDuration,requestedModel,undefined,b.songHint) };
      case 'refine': return { text: await refineAnnotation(b.audio,b.previousResult,b.feedback,...args.slice(1) as [boolean,boolean,string,number,ModelId,string], ...(b.preserveSectionStarts === true ? [true] as const : [])) };
      case 'swarm-annotate': {
       if (resolvedSwarmMode === 'legacy') return { text: await annotateAudio(...args) };

@@ -18,6 +18,14 @@ export function globalTags(value = ''): string[] {
   });
 }
 
+// Status tags describe the scope of a field when no musical trait applies.
+export function unavailableFieldTags(field: string, description: string): string[] | undefined {
+  if (field === 'lyrics' && isLyricsUnavailable(description)) return ['Lyrics unavailable', 'Theme unverified'];
+  if (!/^N\/A\.?$/i.test(description.trim())) return;
+  if (field === 'vocal') return ['Instrumental', 'No sung vocals'];
+  if (field === 'lyrics') return ['Instrumental', 'No lyrical theme'];
+}
+
 function words(value: string): string {
   return value.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
 }
@@ -85,6 +93,11 @@ export function reconcileGeneratedMatrix(metadata: GlobalMetadata, measuredBpm?:
 
   for (const { tagKey, descriptionKey } of GLOBAL_MATRIX_FIELDS) {
     const description = matrix[descriptionKey] ?? '';
+    const statusTags = unavailableFieldTags(descriptionKey, description);
+    if (statusTags) {
+      matrix[tagKey] = statusTags.join(', ');
+      continue;
+    }
     const sourceTags = descriptionKey === 'instrumentation'
       ? vocalInstrumentTags(description, matrix[tagKey] ?? '')
       : matrix[tagKey];
