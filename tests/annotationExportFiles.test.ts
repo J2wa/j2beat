@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { defaultExportOptions, exportFields, exportFormats, type ExportFormat } from '../shared/annotationExport';
-import handler from '../api/exports';
+import handler from '../api/runs';
 import { session, sessionCookie } from '../server/auth';
 import { exportPasswordVersion } from '../server/exportIdentity';
 import { writeAnnotationExport } from '../server/exportFiles';
@@ -130,7 +130,7 @@ with ZipFile(sys.argv[1]) as archive:
   assert.equal(session(cookies('Owner','owner-specific'))?.exportVerified,true);
   assert.equal(session(cookies('Unverified'))?.exportVerified,undefined);
   const fakeResponse = { code:0, setHeader() {}, status(code:number) {this.code=code;return this;}, json() {} };
-  await handler(cookies('Unverified'),fakeResponse);
+  await handler({ ...cookies('Unverified'), query: { view: 'exports' } },fakeResponse);
   assert.equal(fakeResponse.code,403);
   assert.equal((await readdir(largeDirectory)).length,2);
 } finally {

@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ExportJob, ExportStage } from '../shared/annotationExport.js';
-import { requireSession, session, type Session } from '../server/auth.js';
-import { annotationScope, includeLegacyAnnotations } from '../server/exportIdentity.js';
-import { writeAnnotationExport } from '../server/exportFiles.js';
-import { ExportError, exportAccess, isExportId, jobQuery, parseExportOptions, previewExport, withExportTimeout } from '../server/exportJobs.js';
-import type { AnnotationExportRecord } from '../server/exportRecords.js';
-import { getSupabaseClient } from '../server/supabase.js';
+import { requireSession, session, type Session } from './auth.js';
+import { annotationScope, includeLegacyAnnotations } from './exportIdentity.js';
+import { writeAnnotationExport } from './exportFiles.js';
+import { ExportError, exportAccess, isExportId, jobQuery, parseExportOptions, previewExport, withExportTimeout } from './exportJobs.js';
+import type { AnnotationExportRecord } from './exportRecords.js';
+import { getSupabaseClient } from './supabase.js';
 
 const tempPrefix = 'aces-annotation-export-';
 
