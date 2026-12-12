@@ -1,5 +1,5 @@
 import { withAdminGeminiKey } from '../server/adminGeminiKeys.js';
-import { AnnotationDraftError, clearPendingAnnotation, getPendingAnnotation } from '../server/annotationDraft.js';
+import { AnnotationDraftError, clearPendingAnnotation, getPendingAnnotation, getStoredPendingAnnotation } from '../server/annotationDraft.js';
 import { listRunHistory, readRunCursor } from '../server/runHistory.js';
 import { computeAnnotationDiff } from '../shared/annotationDiff.js';
 import { parseAnnotation } from '../shared/annotationParser.js';
@@ -10,6 +10,7 @@ import { buildEmbeddingSummary, embedText } from '../server/embeddings.js';
 import { musicCacheAdmin, updateMusicCache } from '../server/musicCache.js';
 import {
   finalizeRun,
+  getFinalizationReceipt,
   getRunById,
   isSupabaseConfigured,
   listLibraryRuns,
@@ -117,13 +118,27 @@ async function handler(req: any, res: any) {
 
   const requestedRunId = typeof b.runId === 'string' && b.runId.trim() ? b.runId.trim() : null;
   const account = currentUser!.name;
-  let draft: Awaited<ReturnType<typeof getPendingAnnotation>>;
+  let draft: Awaited<ReturnType<typeof getStoredPendingAnnotation>> = null;
+  let draftReadError: AnnotationDraftError | undefined;
   try {
-    draft = await getPendingAnnotation(account);
+    draft = await getStoredPendingAnnotation(account);
   } catch (error) {
-    if (error instanceof AnnotationDraftError) return res.status(error.status).json({ error: error.message });
-    throw error;
+    if (!(error instanceof AnnotationDraftError)) throw error;
+    draftReadError = error;
   }
+  if (typeof b.draftId === 'string' && draft?.id !== b.draftId) {
+    const saved = await getFinalizationReceipt(account, { id: b.draftId, runId: requestedRunId }, b.finalText);
+    if (saved) {
+      return res.status(200).json({
+        supabaseConfigured: true,
+        finalId: saved.id,
+        isGold: saved.is_gold,
+        isEvalHoldout: saved.is_eval_holdout,
+        diff: saved.structured_diff ?? computeAnnotationDiff(b.finalText, b.finalText),
+      });
+    }
+  }
+  if (draftReadError) return res.status(draftReadError.status).json({ error: draftReadError.message });
   if (b.draftId != null && (typeof b.draftId !== 'string' || draft?.id !== b.draftId)) {
     return res.status(409).json({ error: 'This draft is no longer pending. Reload Studio to check its status.' });
   }
@@ -182,7 +197,15 @@ async function handler(req: any, res: any) {
       embedding,
     });
     if (database && !saved.id) throw new Error('The database did not confirm the final annotation. Please try again.');
-    if (pending) await clearPendingAnnotation(account, pending.id);
+    if (pending) {
+      try {
+        await clearPendingAnnotation(account, pending.id);
+      } catch (error) {
+        if (!saved.id) throw error;
+        // The database receipt releases the generation gate even when the draft slot remains.
+        console.warn('Final annotation saved, but pending draft cleanup failed.');
+      }
+    }
 
     return res.status(200).json({
       supabaseConfigured: database,

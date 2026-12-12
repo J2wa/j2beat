@@ -181,6 +181,37 @@ export async function saveRevision(input: {
   }
 }
 
+type FinalizationReceipt = {
+  id: string;
+  is_gold: boolean;
+  is_eval_holdout: boolean;
+  structured_diff: AnnotationDiff | null;
+  final_output: string;
+};
+
+export async function getFinalizationReceipt(
+  account: string,
+  draft: { id: string; runId: string | null },
+  submittedText?: string,
+) {
+  const db = getSupabaseClient();
+  const id = draft.runId ?? draft.id;
+  if (!db || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) return null;
+
+  try {
+    const columns = submittedText === undefined ? 'id' : 'id, is_gold, is_eval_holdout, structured_diff, final_output';
+    const ownedFinals = db.from('final_annotations').select(columns).eq('finalized_by', account);
+    const matchingFinal = draft.runId
+      ? ownedFinals.eq('run_id', id)
+      : ownedFinals.eq('id', id).is('run_id', null);
+    const { data, error } = await matchingFinal.maybeSingle<FinalizationReceipt>();
+    if (error || !data?.id || (submittedText !== undefined && data.final_output !== submittedText)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export async function finalizeRun(input: {
   runId?: string | null;
   standaloneId?: string;
