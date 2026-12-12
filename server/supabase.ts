@@ -200,6 +200,45 @@ export async function canFinalizeRun(runId: string, account: string, admin: bool
     (admin || run.created_by === account));
 }
 
+type FinalizationReceipt = {
+  id: string;
+  is_gold: boolean;
+  is_eval_holdout: boolean;
+  structured_diff: AnnotationDiff | null;
+  final_output: string;
+  export_scope?: string | null;
+};
+
+export async function getFinalizationReceipt(
+  account: string,
+  draft: { id: string; runId: string | null },
+  submittedText?: string,
+) {
+  const db = getSupabaseClient();
+  const id = draft.runId ?? draft.id;
+  if (!db || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) return null;
+
+  try {
+    const columns = submittedText === undefined ? 'id' : 'id, is_gold, is_eval_holdout, structured_diff, final_output';
+    const query = (fields: string) => {
+      const ownedFinals = db.from('final_annotations').select(fields).eq('finalized_by', account);
+      const matchingFinal = draft.runId
+        ? ownedFinals.eq('run_id', id)
+        : ownedFinals.eq('id', id).is('run_id', null);
+      return matchingFinal.maybeSingle<FinalizationReceipt>();
+    };
+    let { data, error } = await query(columns + ',export_scope');
+    if (missingExportColumns(error) && includeLegacyAnnotations()) {
+      ({ data, error } = await query(columns));
+    }
+    if (error || !data?.id || (submittedText !== undefined && data.final_output !== submittedText)) return null;
+    if (data.export_scope !== annotationScope() && (data.export_scope || !includeLegacyAnnotations())) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export async function finalizeRun(input: {
   runId?: string | null;
   standaloneId?: string;

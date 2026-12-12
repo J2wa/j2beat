@@ -66,7 +66,6 @@ try {
   assert.equal(rows.length,45);
   assert.ok(rows.every(row=>row.final_output === finalText));
   assert.equal(jobs.get(id)?.stage,'ready');
-  assert.ok(jobs.get(id)?.downloaded_at);
   assert.equal((await fetch(base+id,{headers:headers('Admin')})).status,409);
   const failed = await fetch(base+failId,{headers:headers('Admin')});
   assert.equal(failed.status,503);
@@ -78,6 +77,7 @@ try {
     if (attempt===24) assert.deepEqual(after,before);
     await new Promise(resolve=>setTimeout(resolve,20));
   }
+  assert.ok(jobs.get(id)?.downloaded_at);
   console.log('Verified authorized HTTP streaming above 6 MB, cross-session denial, failed snapshots, successful transfer tracking, and cleanup.');
 } finally {
   server.closeAllConnections();

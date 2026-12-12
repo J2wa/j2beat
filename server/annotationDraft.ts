@@ -1,10 +1,11 @@
-import { BlobPreconditionFailedError, get, put } from '@vercel/blob';
+import { BlobPreconditionFailedError, del, get, put } from '@vercel/blob';
 import { createHash, randomUUID } from 'node:crypto';
 import { ANNOTATION_GENERATING, ANNOTATION_PENDING, type PendingAnnotation } from '../shared/annotationDraft.js';
+import { getFinalizationReceipt } from './supabase.js';
 
 type Generation = { kind: 'generation'; id: string; expiresAt: number };
 type Draft = { kind: 'draft'; annotation: PendingAnnotation };
-type Slot = { value: Generation | Draft | null; etag?: string };
+type Slot = { value: Generation | Draft | null; etag?: string; url?: string };
 type Claim = { account: string; id: string; etag: string };
 
 // Allow a new attempt if a function times out before it can release its reservation.
@@ -36,7 +37,7 @@ async function readSlot(account: string): Promise<Slot> {
     const stored = await get(pathFor(account), { access: 'private', useCache: false });
     if (!stored) return { value: null };
     if (stored.statusCode !== 200) throw new Error('Unexpected draft storage response');
-    return { value: await new Response(stored.stream).json(), etag: stored.blob.etag };
+    return { value: await new Response(stored.stream).json(), etag: stored.blob.etag, url: stored.blob.url };
   } catch {
     throw storageError();
   }
@@ -65,14 +66,19 @@ async function writeSlot(account: string, value: Slot['value'], etag?: string): 
   }
 }
 
-export async function getPendingAnnotation(account: string): Promise<PendingAnnotation | null> {
+export async function getStoredPendingAnnotation(account: string): Promise<PendingAnnotation | null> {
   const { value } = await readSlot(account);
   return value?.kind === 'draft' ? value.annotation : null;
 }
 
+export async function getPendingAnnotation(account: string): Promise<PendingAnnotation | null> {
+  const draft = await getStoredPendingAnnotation(account);
+  return draft && !await getFinalizationReceipt(account, draft) ? draft : null;
+}
+
 export async function beginAnnotation(account: string): Promise<Claim> {
   const { value, etag } = await readSlot(account);
-  if (value?.kind === 'draft') {
+  if (value?.kind === 'draft' && !await getFinalizationReceipt(account, value.annotation)) {
     throw new AnnotationDraftError(409, ANNOTATION_PENDING, 'Finalize your current annotation before generating another.');
   }
   if (value?.kind === 'generation' && value.expiresAt > Date.now()) {
@@ -95,11 +101,21 @@ export async function releaseAnnotation(claim: Claim) {
 }
 
 export async function clearPendingAnnotation(account: string, id: string) {
-  const { value, etag } = await readSlot(account);
-  if (value?.kind === 'draft' && value.annotation.id === id) {
-    if (!await writeSlot(account, null, etag)) {
-      const pending = await getPendingAnnotation(account);
-      if (pending?.id === id) throw storageError();
+  const { value, etag, url } = await readSlot(account);
+  if (value?.kind !== 'draft' || value.annotation.id !== id) return;
+  if (!etag) throw storageError();
+
+  if (url) {
+    try {
+      await del(url, { ifMatch: etag });
+      return;
+    } catch (error) {
+      if (!(error instanceof BlobPreconditionFailedError)) throw storageError();
     }
+  } else if (await writeSlot(account, null, etag)) {
+    return;
   }
+
+  const pending = await getStoredPendingAnnotation(account);
+  if (pending?.id === id) throw storageError();
 }
