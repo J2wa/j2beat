@@ -52,7 +52,16 @@ blobApi.intercept({ method: 'PUT', path: `/?pathname=${encodeURIComponent(pathna
 setSupabaseClientForTests({
   from(table) {
     if (table === 'annotation_runs') {
-      return { update: () => ({ eq: () => ({ error: null }) }) };
+      return {
+        select: () => ({
+          eq: (key, value) => ({
+            maybeSingle: () => ({
+              data: key === 'id' && value === draft.runId ? { id: draft.runId, created_by: account } : null,
+            }),
+          }),
+        }),
+        update: () => ({ eq: () => ({ error: null }) }),
+      };
     }
     assert.equal(table, 'final_annotations');
     const filters = {};
@@ -107,6 +116,11 @@ try {
   const duplicate = await request({ method: 'POST', body: submission });
   assert.equal(duplicate.code, 200);
   assert.deepEqual(duplicate.body, finalized.body);
+  const savedScope = saved.export_scope;
+  saved.export_scope = 'other-deployment';
+  const outOfScope = await request({ method: 'POST', body: submission });
+  assert.equal(outOfScope.code, 409);
+  saved.export_scope = savedScope;
   const changed = await request({ method: 'POST', body: { ...submission, finalText: 'Different text' } });
   assert.equal(changed.code, 409);
   assert.equal(writes, 1);

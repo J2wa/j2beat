@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { annotationScope, annotationUpload, includeLegacyAnnotations } from './exportIdentity.js';
 import type { AnnotationDiff } from '../shared/annotationDiff.js';
 import type { CacheReport } from '../shared/musicCache.js';
 import type { AnnotationLintReport } from '../shared/annotationLint.js';
@@ -110,32 +111,31 @@ export async function saveInitialRun(input: {
   const db = getSupabaseClient();
   if (!db) return null;
   try {
-    const { data, error } = await db
-      .from('annotation_runs')
-      .insert({
-        created_by: input.createdBy ?? null,
-        track_name: input.trackName.slice(0, 300),
-        audio_duration_sec: Math.max(0, Math.floor(input.audioDurationSec || 0)),
-        source_url: input.sourceUrl ?? null,
-        user_guidance: input.userGuidance?.slice(0, 20000) ?? null,
-        swarm_mode: input.swarmMode,
-        acoustic_fingerprint: input.acousticFingerprint ?? null,
-        specialist_outputs: input.specialistOutputs ?? null,
-        initial_ai_output: input.cacheSourceRunId ? '' : input.initialAiOutput,
-        initial_lint_report: input.initialLintReport,
-        segment_confidence: input.segmentConfidence,
-        playbook_version: input.playbookVersion,
-        models_used: input.modelsUsed,
-        token_usage: input.tokenUsage,
-        estimated_cost_usd: input.estimatedCostUsd,
-        status: 'draft',
-        ...(input.cacheSourceRunId ? {cache_source_run_id: input.cacheSourceRunId} : {}),
-        ...(input.cacheReport ? {cache_report: input.cacheReport} : {}),
-      })
-      .select('id')
-      .single();
-    if (error) return null;
-    return data?.id ?? null;
+    const payload = {
+      created_by: input.createdBy ?? null,
+      track_name: input.trackName.slice(0, 300),
+      audio_duration_sec: Math.max(0, Math.floor(input.audioDurationSec || 0)),
+      source_url: input.sourceUrl ?? null,
+      user_guidance: input.userGuidance?.slice(0, 20000) ?? null,
+      swarm_mode: input.swarmMode,
+      acoustic_fingerprint: input.acousticFingerprint ?? null,
+      specialist_outputs: input.specialistOutputs ?? null,
+      initial_ai_output: input.cacheSourceRunId ? '' : input.initialAiOutput,
+      initial_lint_report: input.initialLintReport,
+      segment_confidence: input.segmentConfidence,
+      playbook_version: input.playbookVersion,
+      models_used: input.modelsUsed,
+      token_usage: input.tokenUsage,
+      estimated_cost_usd: input.estimatedCostUsd,
+      status: 'draft',
+      ...(input.cacheSourceRunId ? {cache_source_run_id: input.cacheSourceRunId} : {}),
+      ...(input.cacheReport ? {cache_report: input.cacheReport} : {}),
+    };
+    const query = (extra: object) => db.from('annotation_runs').insert({ ...payload, ...extra }).select('id').single();
+    const upload = annotationUpload.getStore();
+    let saved = await query({ export_scope: annotationScope(), original_filename: upload?.originalFilename, audio_sha256: upload?.audioSha256 });
+    if (missingExportColumns(saved.error)) saved = await query({});
+    return saved.error ? null : saved.data?.id ?? null;
   } catch {
     return null;
   }
@@ -181,12 +181,32 @@ export async function saveRevision(input: {
   }
 }
 
+function missingExportColumns(error?: { code?: string; message?: string } | null) {
+  return (error?.code === '42703' || error?.code === 'PGRST204') &&
+    /export_scope|original_filename|audio_sha256/.test(error.message || '');
+}
+
+export async function canFinalizeRun(runId: string, account: string, admin: boolean): Promise<boolean> {
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(runId)) return false;
+  const db = getSupabaseClient();
+  if (!db) return true;
+  const fields = 'id,created_by';
+  const query = (columns: string) => db.from('annotation_runs').select(columns).eq('id', runId).maybeSingle();
+  let result = await query(fields + ',export_scope');
+  if (missingExportColumns(result.error)) result = await query(fields);
+  if (result.error) throw new Error('Could not verify permission to finalize this run.');
+  const run = result.data as unknown as { created_by: string | null; export_scope?: string | null } | null;
+  return Boolean(run && (run.export_scope === annotationScope() || (!run.export_scope && includeLegacyAnnotations())) &&
+    (admin || run.created_by === account));
+}
+
 type FinalizationReceipt = {
   id: string;
   is_gold: boolean;
   is_eval_holdout: boolean;
   structured_diff: AnnotationDiff | null;
   final_output: string;
+  export_scope?: string | null;
 };
 
 export async function getFinalizationReceipt(
@@ -200,12 +220,19 @@ export async function getFinalizationReceipt(
 
   try {
     const columns = submittedText === undefined ? 'id' : 'id, is_gold, is_eval_holdout, structured_diff, final_output';
-    const ownedFinals = db.from('final_annotations').select(columns).eq('finalized_by', account);
-    const matchingFinal = draft.runId
-      ? ownedFinals.eq('run_id', id)
-      : ownedFinals.eq('id', id).is('run_id', null);
-    const { data, error } = await matchingFinal.maybeSingle<FinalizationReceipt>();
+    const query = (fields: string) => {
+      const ownedFinals = db.from('final_annotations').select(fields).eq('finalized_by', account);
+      const matchingFinal = draft.runId
+        ? ownedFinals.eq('run_id', id)
+        : ownedFinals.eq('id', id).is('run_id', null);
+      return matchingFinal.maybeSingle<FinalizationReceipt>();
+    };
+    let { data, error } = await query(columns + ',export_scope');
+    if (missingExportColumns(error) && includeLegacyAnnotations()) {
+      ({ data, error } = await query(columns));
+    }
     if (error || !data?.id || (submittedText !== undefined && data.final_output !== submittedText)) return null;
+    if (data.export_scope !== annotationScope() && (data.export_scope || !includeLegacyAnnotations())) return null;
     return data;
   } catch {
     return null;
@@ -215,6 +242,7 @@ export async function getFinalizationReceipt(
 export async function finalizeRun(input: {
   runId?: string | null;
   standaloneId?: string;
+  originalFilename?: string;
   finalizedBy?: string | null;
   trackName: string;
   audioDurationSec: number;
@@ -253,13 +281,16 @@ export async function finalizeRun(input: {
     ...(input.embedding ? { embedding: input.embedding } : {}),
   };
 
-  const query = input.runId
-    ? db.from('final_annotations').upsert(payload, { onConflict: 'run_id' }).select('id, is_gold, is_eval_holdout').single()
-    : input.standaloneId
-      ? db.from('final_annotations').upsert(payload, { onConflict: 'id' }).select('id, is_gold, is_eval_holdout').single()
-      : db.from('final_annotations').insert(payload).select('id, is_gold, is_eval_holdout').single();
-
-  const { data, error } = await query;
+  const save = (extra: object) => {
+    const table = db.from('final_annotations');
+    const values = { ...payload, ...extra };
+    const write = input.runId ? table.upsert(values, { onConflict: 'run_id' })
+      : input.standaloneId ? table.upsert(values, { onConflict: 'id' }) : table.insert(values);
+    return write.select('id, is_gold, is_eval_holdout').single();
+  };
+  let saved = await save({ export_scope: annotationScope(), ...(input.originalFilename ? { original_filename: input.originalFilename } : {}) });
+  if (missingExportColumns(saved.error)) saved = await save({});
+  const { data, error } = saved;
   if (error) throw new Error(error.message);
 
   if (input.runId) {

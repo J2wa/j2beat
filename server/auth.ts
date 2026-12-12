@@ -1,10 +1,11 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { exportPasswordVersion } from './exportIdentity.js';
 
 const COOKIE = 'aces_music_session';
 const TTL = 60 * 60 * 12;
 
 export type UserRole = 'admin' | 'user';
-export type Session = { name: string; role: UserRole; exp: number };
+export type Session = { name: string; role: UserRole; exp: number; exportVerified?: boolean };
 
 export const adminConfigured = () => Boolean(process.env.ADMIN_PASSWORD);
 export const configured = () => Boolean(process.env.USER_PASSWORD || process.env.ADMIN_PASSWORD);
@@ -39,8 +40,8 @@ const secureCookie = (req?: CookieRequest) =>
     ? '; Secure'
     : '';
 
-export function sessionCookie(name: string, req?: CookieRequest, role: UserRole = 'user') {
-  const payload = Buffer.from(JSON.stringify({ name, role, exp: Date.now() + TTL * 1000 })).toString('base64url');
+export function sessionCookie(name: string, req?: CookieRequest, role: UserRole = 'user', exportVersion?: string) {
+  const payload = Buffer.from(JSON.stringify({ name, role, exportVersion, exp: Date.now() + TTL * 1000 })).toString('base64url');
   return `${COOKIE}=${payload}.${sign(payload)}; HttpOnly${secureCookie(req)}; SameSite=Strict; Path=/; Max-Age=${TTL}`;
 }
 
@@ -70,7 +71,9 @@ export function session(req: any): Session | null {
     }
     const role: UserRole = data.role === 'admin' && adminConfigured() ? 'admin' : 'user';
     if (data.role !== undefined && data.role !== 'user' && data.role !== 'admin') return null;
-    return { name: data.name, role, exp: data.exp };
+    const version = exportPasswordVersion(data.name);
+    if (role === 'user' && version && data.exportVersion !== version) return null;
+    return { name: data.name, role, exp: data.exp, ...(version ? { exportVerified: data.exportVersion === version } : {}) };
   } catch {
     return null;
   }
