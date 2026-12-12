@@ -32,16 +32,17 @@
       "maxDuration": 120
     },
     "api/runs.ts": {
-      "maxDuration": 60
-    },
-    "api/optimize.ts": {
       "maxDuration": 300
     },
-    "api/exports.ts": {
+    "api/optimize.ts": {
       "maxDuration": 300
     }
   },
   "rewrites": [
+    {
+      "source": "/api/exports",
+      "destination": "/api/runs?view=exports"
+    },
     {
       "source": "/((?!api/).*)",
       "destination": "/index.html"

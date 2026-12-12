@@ -6,7 +6,7 @@ import { readdir } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import handler from '../api/exports';
+import handler from '../api/runs';
 import { sessionCookie } from '../server/auth';
 import { setSupabaseClientForTests } from '../server/supabase';
 import { defaultExportOptions } from '../shared/annotationExport';
@@ -53,7 +53,7 @@ const server = createServer((req, res) => {
 });
 server.listen(0,'127.0.0.1');
 await once(server,'listening');
-const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/?action=download&id=`;
+const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/runs?view=exports&action=download&id=`;
 const headers = (name:string) => ({cookie:sessionCookie(name,undefined,'admin').split(';')[0]});
 try {
   assert.equal((await fetch(base+id,{headers:headers('Different admin')})).status,404);

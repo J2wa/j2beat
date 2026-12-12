@@ -19,7 +19,7 @@ import {
   setGoldStatus,
 } from '../server/supabase.js';
 
-export const config = { maxDuration: 60 };
+export const config = { maxDuration: 300 };
 
 function splitCleanTags(value?: string): string[] {
   if (!value) return [];
@@ -27,8 +27,12 @@ function splitCleanTags(value?: string): string[] {
 }
 
 async function handler(req: any, res: any) {
-  if (!requireSession(req, res)) return;
   res.setHeader('Cache-Control', 'no-store');
+  if (req.query?.view === 'exports') {
+    const { default: handleExports } = await import('../server/annotationExports.js');
+    return handleExports(req, res);
+  }
+  if (!requireSession(req, res)) return;
 
   if (req.query?.view === 'cache') {
     if (!requireAdmin(req,res)) return;
