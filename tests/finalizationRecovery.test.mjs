@@ -23,6 +23,7 @@ const blobUrl = `${blobOrigin}/${pathname}`;
 const draftEtag = '"original-draft"';
 let slot = { kind: 'draft', annotation: draft };
 let etag = draftEtag;
+let metadataOverride;
 let saved;
 let writes = 0;
 
@@ -32,9 +33,13 @@ setGlobalDispatcher(network);
 network.get(blobOrigin).intercept({ method: 'GET', path: `/${pathname}?cache=0` }).reply(() => ({
   statusCode: 200,
   data: JSON.stringify(slot),
-  responseOptions: { headers: { etag } },
+  responseOptions: { headers: { etag: `W/${etag}` } },
 })).persist();
 const blobApi = network.get(process.env.VERCEL_BLOB_API_URL);
+blobApi.intercept({ method: 'GET', path: `/?${new URLSearchParams({ url: blobUrl })}` }).reply(() => ({
+  statusCode: 200,
+  data: { pathname, url: blobUrl, etag: metadataOverride ?? etag },
+})).persist();
 blobApi.intercept({ method: 'POST', path: '/delete', headers: { 'x-if-match': draftEtag }, body: JSON.stringify({ urls: [blobUrl] }) })
   .reply(403, { error: { code: 'not_allowed' } });
 blobApi.intercept({ method: 'PUT', path: `/?pathname=${encodeURIComponent(pathname)}`, headers: { 'x-if-match': draftEtag } })
@@ -93,6 +98,10 @@ try {
   assert.equal(slot.annotation.id, draft.id);
   assert.deepEqual((await pending()).body, { pending: null });
 
+  metadataOverride = '"different-revision"';
+  await assert.rejects(beginAnnotation(account), { code: 'ANNOTATION_GENERATING' });
+  assert.equal(slot.annotation.id, draft.id);
+  metadataOverride = undefined;
   assert.equal((await beginAnnotation(account)).id, slot.id);
   await assert.rejects(beginAnnotation(account), { code: 'ANNOTATION_GENERATING' });
   const duplicate = await request({ method: 'POST', body: submission });
