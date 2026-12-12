@@ -1,4 +1,4 @@
-import { BlobPreconditionFailedError, del, get, put } from '@vercel/blob';
+import { BlobNotFoundError, BlobPreconditionFailedError, del, get, head, put } from '@vercel/blob';
 import { createHash, randomUUID } from 'node:crypto';
 import { ANNOTATION_GENERATING, ANNOTATION_PENDING, type PendingAnnotation } from '../shared/annotationDraft.js';
 import { getFinalizationReceipt } from './supabase.js';
@@ -43,6 +43,22 @@ async function readSlot(account: string): Promise<Slot> {
   }
 }
 
+async function mutationEtag({ etag, url }: Slot): Promise<string | undefined | null> {
+  if (!url) return etag;
+  if (!etag) throw storageError();
+  if (!etag.startsWith('W/')) return etag;
+
+  try {
+    // Private content reads can return a weak ETag. Use the strong metadata ETag
+    // only when it identifies the same revision as the content we inspected.
+    const metadata = await head(url);
+    return metadata.etag === etag.slice(2) ? metadata.etag : null;
+  } catch (error) {
+    if (error instanceof BlobNotFoundError) return null;
+    throw storageError();
+  }
+}
+
 async function writeSlot(account: string, value: Slot['value'], etag?: string): Promise<string | null> {
   if (!persistentStorage()) {
     if (local.get(account)?.etag !== etag) return null;
@@ -77,7 +93,8 @@ export async function getPendingAnnotation(account: string): Promise<PendingAnno
 }
 
 export async function beginAnnotation(account: string): Promise<Claim> {
-  const { value, etag } = await readSlot(account);
+  const slot = await readSlot(account);
+  const { value } = slot;
   if (value?.kind === 'draft' && !await getFinalizationReceipt(account, value.annotation)) {
     throw new AnnotationDraftError(409, ANNOTATION_PENDING, 'Finalize your current annotation before generating another.');
   }
@@ -85,7 +102,8 @@ export async function beginAnnotation(account: string): Promise<Claim> {
     throw new AnnotationDraftError(409, ANNOTATION_GENERATING, 'An annotation is already generating for this account.');
   }
   const id = randomUUID();
-  const next = await writeSlot(account, { kind: 'generation', id, expiresAt: Date.now() + GENERATION_LEASE_MS }, etag);
+  const etag = await mutationEtag(slot);
+  const next = etag === null ? null : await writeSlot(account, { kind: 'generation', id, expiresAt: Date.now() + GENERATION_LEASE_MS }, etag);
   if (!next) throw new AnnotationDraftError(409, ANNOTATION_GENERATING, 'Another annotation request is already in progress.');
   return { account, id, etag: next };
 }
@@ -101,18 +119,19 @@ export async function releaseAnnotation(claim: Claim) {
 }
 
 export async function clearPendingAnnotation(account: string, id: string) {
-  const { value, etag, url } = await readSlot(account);
+  const slot = await readSlot(account);
+  const { value, url } = slot;
   if (value?.kind !== 'draft' || value.annotation.id !== id) return;
-  if (!etag) throw storageError();
 
-  if (url) {
+  const etag = await mutationEtag(slot);
+  if (url && etag) {
     try {
       await del(url, { ifMatch: etag });
       return;
     } catch (error) {
       if (!(error instanceof BlobPreconditionFailedError)) throw storageError();
     }
-  } else if (await writeSlot(account, null, etag)) {
+  } else if (!url && etag && await writeSlot(account, null, etag)) {
     return;
   }
 
