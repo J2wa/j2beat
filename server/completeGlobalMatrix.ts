@@ -5,7 +5,7 @@ import { attachResearch, splitResearch, type ResearchReport } from '../shared/re
 import { DEFAULT_MODEL, isModelId, type ModelId } from '../shared/models.js';
 import { AnalysisError, generateWithFallback } from './providers.js';
 import { researchInstruction } from './songResearch.js';
-import { reportProgress } from './progress.js';
+import { analysisDeadline, reportProgress } from './progress.js';
 import { cacheRevision, groundedReuseAllowed, musicCacheContext } from './musicCache.js';
 
 function citationLinks(text: string) {
@@ -35,7 +35,8 @@ export async function completeGlobalMatrix(text: string, options: {
     }
     return attachResearch(updateGlobalAnnotationFields(annotation, updates), report, audioQaIncomplete);
   }
-  if (needed.length && Date.now() < options.deadline) {
+  const deadline = Math.min(options.deadline, analysisDeadline.getStore() ?? Infinity);
+  if (needed.length && Date.now() < deadline) {
     const missingDescriptions = needed.some(({descriptionKey}) => !matrix[descriptionKey]?.trim());
     reportProgress(
       (missingDescriptions ? 'Reviewing Global Matrix for ' : 'Reviewing tags for ') +
@@ -74,7 +75,7 @@ export async function completeGlobalMatrix(text: string, options: {
       const repair = async () => {
        cache?.regenerated.add('Selected Global Matrix fields');
        const response = await generate(request, {
-        deadline: Math.min(options.deadline, Date.now() + 45000),
+        deadline: Math.min(deadline, Date.now() + 45000),
         maxAttempts: 2,
         metadataOnly: !options.audio,
         copyeditOnly: true,

@@ -19,6 +19,7 @@ export interface SwarmAnnotateResponse {
   runId: string | null;
   draftId?: string;
   incomplete?: boolean;
+  recoveryReason?: string;
   cache?: CacheReport;
   scoped?: boolean;
   swarmMeta?: SwarmRunMeta;
@@ -63,12 +64,15 @@ async function requestPayload(audioFile: File | null, options: Record<string, un
   audio={data,type};
   }
   progress('Sending audio to server');
+  const startedAt = Date.now();
+  let stage = 'Sending audio';
+  const timeoutMessage = () => `${stage} timed out after ${Math.round((Date.now()-startedAt)/1000)}s total. Your input is preserved. Retry the same track or switch analysis modes.`;
   const response = await fetch('/api/annotate', {
     signal: AbortSignal.timeout(300000),
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept:'application/x-ndjson' },
     body: JSON.stringify({ audio, songHint: audioFile?.name.slice(0, 500), ...options }),
   }).catch((error) => {
-    if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('AI processing timed out after 5 minutes. Your input is preserved. Try a shorter clip or switch analysis modes.');
+    if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error(timeoutMessage());
     throw new Error('Connection to the analysis server was lost. Check your internet connection and retry.');
   });
   if(response.ok && response.headers.get('content-type')?.includes('application/x-ndjson') && response.body) {
@@ -77,27 +81,27 @@ async function requestPayload(audioFile: File | null, options: Record<string, un
       while(true) {
         const {value,done} = await reader.read();
         pending += decoder.decode(value,{stream:!done});
-        const lines = pending.split('\n'); pending = lines.pop()!;
+        const lines = pending.split('\n'); pending = done ? '' : lines.pop()!;
         for(const line of lines) if(line.trim()) {
           const event = JSON.parse(line);
-          if(event.stage) progress(event.stage);
+          if(event.stage) { stage = event.stage; progress(stage); }
           if(typeof event.preview === 'string') onPreview?.(event.preview);
           if(event.error) throw new AnnotationGenerationError(errorMessage(event.error, 'AI analysis failed. Your input is preserved. Please retry.'), event.code);
-          if(event.text) result = { text: event.text, runId: event.runId ?? null, draftId: event.draftId, incomplete: event.incomplete, swarmMeta: event.swarmMeta, cache:event.cache, scoped:event.scoped };
+          if(event.text) result = { text: event.text, runId: event.runId ?? null, draftId: event.draftId, incomplete: event.incomplete, recoveryReason: event.recoveryReason, swarmMeta: event.swarmMeta, cache:event.cache, scoped:event.scoped };
         }
         if(done) break;
       }
     } catch(error) {
-      if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('AI processing timed out after 5 minutes. Try a shorter clip or switch analysis modes.');
+      if(error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error(timeoutMessage());
       throw error;
     } finally { reader.releaseLock(); }
     if(!result?.text) throw new Error('The connection ended before the annotation finished. Your input is preserved. Please retry.');
     progress('Finished'); return result;
   }
-  const body = await response.json().catch(() => ({error: response.status === 504 ? 'The analysis server timed out. Try a shorter clip or switch analysis modes.' : `Analysis server returned an unexpected response (HTTP ${response.status}). Please retry.`}));
+  const body = await response.json().catch(() => ({error: response.status === 504 ? timeoutMessage() : `Analysis server returned an unexpected response (HTTP ${response.status}). Please retry.`}));
   if (!response.ok) throw new AnnotationGenerationError(errorMessage(body.error, `Analysis failed (HTTP ${response.status}). Your input is preserved. Please retry.`), body.code);
   if (!body.text) throw new Error('The server returned an empty annotation. Please retry.');
-  return { text: body.text, runId: body.runId ?? null, draftId: body.draftId, incomplete: body.incomplete, swarmMeta: body.swarmMeta, cache:body.cache, scoped:body.scoped };
+  return { text: body.text, runId: body.runId ?? null, draftId: body.draftId, incomplete: body.incomplete, recoveryReason: body.recoveryReason, swarmMeta: body.swarmMeta, cache:body.cache, scoped:body.scoped };
 }
 async function request(audioFile: File, options: Record<string, unknown>): Promise<string> {
   return (await requestPayload(audioFile, options)).text;

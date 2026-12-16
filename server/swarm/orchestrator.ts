@@ -12,6 +12,7 @@ import { NATURAL_MUSIC_WRITING, segmentWritingHints } from '../../shared/natural
 import type { ResearchReport } from '../../shared/research.js';
 import type { AcousticFingerprint, ModelCallCost, SegmentConfidence } from '../../shared/swarmTypes.js';
 import { geminiApiKeys, geminiKeysForModel, paidGeminiApiKey } from '../apiKeys.js';
+import { reportProgress } from '../progress.js';
 import { timelineIssues } from '../musicPipeline.js';
 import { AnalysisError, generateWithFallback } from '../providers.js';
 import { researchInstruction } from '../songResearch.js';
@@ -211,7 +212,8 @@ export async function synthesizeWithOrchestrator(
         config: { systemInstruction, responseMimeType: 'application/json' },
       },
       {
-        deadline: Math.min(deadline, Date.now() + 95000),
+        stage: repairNotice ? 'Annotation repair' : 'Annotation writing',
+        deadline: Math.min(deadline, Date.now() + 145000),
         metadataOnly: true,
         copyeditOnly: true,
         thinkingLevel: targetModel === GEMINI_FLASH_LITE_MODEL ? 'MINIMAL' : 'LOW',
@@ -337,17 +339,21 @@ export async function synthesizeWithOrchestrator(
   const expectedStarts = bundle.structure.sections.map(s => s.start);
   const issues = timelineIssues(draft.markdown, duration, expectedStarts);
   const missingDescs = missingGlobalDescriptions(draft.globalMetadata);
+  // Only stream structurally valid timelines. Keep QA marked unfinished
+  // until the audio critic has had a chance to check this draft.
+  const preview = () => serializeAnnotation(draft.sections, draft.globalMetadata, research, true);
   if ((issues.length || missingDescs.length) && Date.now() + 15000 < deadline) {
+    reportProgress('Repairing annotation', issues.length ? undefined : preview());
     const notices = [
       ...issues,
       ...(missingDescs.length ? [`Provide non-empty descriptions for missing Global Matrix fields: ${missingDescs.join(', ')}`] : []),
     ];
     draft = await runOnce(notices.join('; '));
-    const afterIssues = timelineIssues(draft.markdown, duration, expectedStarts);
-    if (afterIssues.length) {
-      throw new AnalysisError('AI_INCOMPLETE', 502, 'The AI could not verify segmentation across the full recording. Please retry or choose another model; an incomplete timeline has not been saved.');
-    }
   }
+  if (timelineIssues(draft.markdown, duration, expectedStarts).length) {
+    throw new AnalysisError('AI_INCOMPLETE', 502, 'The AI could not verify segmentation across the full recording. Please retry or choose another model. An incomplete timeline has not been saved.');
+  }
+  reportProgress('Reviewing annotation draft', preview());
 
   return {
     ...draft,

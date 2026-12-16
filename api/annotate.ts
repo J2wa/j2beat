@@ -7,7 +7,7 @@ import { suggestGlobalMusic, suggestMusic } from '../server/musicSuggestions.js'
 import { geminiApiKeys, geminiKeyContext, requestPaidGeminiKey } from '../server/apiKeys.js';
 import { modelAccess } from '../server/modelAccess.js';
 import { ModePolicyError, resolveEnabledSwarmMode } from '../server/paidModelPolicy.js';
-import { progressContext } from '../server/progress.js';
+import { analysisDeadline, progressContext } from '../server/progress.js';
 import { AnalysisError } from '../server/providers.js';
 import { DEFAULT_MODEL, GEMINI_NEON_MODEL, isModelId, type ModelId, type SwarmMode } from '../shared/models.js';
 import { requireSession, session } from '../server/auth.js';
@@ -171,10 +171,12 @@ async function handler(req: any, res: any) {
    if(streaming) {emit(result); return res.end();}
    return res.status(200).json(result);
  } catch (error) {
+   const timeout = error instanceof AnalysisError && ['AI_TIMEOUT','AI_AUDIO_TIMEOUT'].includes(error.code);
+   if (timeout) console.warn('Annotation timed out', {mode:resolvedSwarmMode, message:error.message, hasDraft:Boolean(latestPreview)});
    if (claim && latestPreview && !(error instanceof AnnotationDraftError)) {
     const draft = await keepAnnotationDraft(claim, {text: latestPreview, runId: null, trackName, duration: b.audioDuration}).catch(() => null);
     if (draft) {
-     const recovered = {text: draft.text, runId: null, draftId: draft.id, incomplete: true};
+     const recovered = {text: draft.text, runId: null, draftId: draft.id, incomplete: true, recoveryReason: timeout ? error.message.split(' Retry the same track')[0] : undefined};
      if (streaming) { emit(recovered); return res.end(); }
      return res.status(200).json(recovered);
     }
@@ -195,4 +197,7 @@ async function handler(req: any, res: any) {
  }
 }
 
-export default withAdminGeminiKey(handler);
+const authorized = withAdminGeminiKey(handler);
+export default function annotate(req: any, res: any) {
+ return analysisDeadline.run(Date.now() + (config.maxDuration - 20) * 1000, () => authorized(req, res));
+}
