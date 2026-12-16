@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { DEFAULT_MODEL, GEMINI_OPTIONS as MODEL_OPTIONS, GEMINI_NEON_MODEL, NEMOTRON_MODEL, modelOrder } from '../shared/models.ts';
 let calls=[], responses=[], usedKeys=[];
-globalThis.MockGoogleGenAI=class { constructor(options){usedKeys.push(options.apiKey);} files={upload:async()=>{globalThis.uploadCount++;if(globalThis.uploadError)throw globalThis.uploadError;return {name:"files/test",uri:"https://example.test/audio",state:"ACTIVE"};},delete:async()=>{globalThis.deleteCount++;}}; models={list:async()=>globalThis.modelCatalog ?? [],generateContent:async request=>{calls.push(request);const next=responses.shift();if(next instanceof Error)throw next;return next;}}; };
+globalThis.MockGoogleGenAI=class { constructor(options){usedKeys.push(options.apiKey);} files={upload:async()=>{globalThis.uploadCount++;if(globalThis.uploadError)throw globalThis.uploadError;return {name:"files/test",uri:"https://example.test/audio",state:"ACTIVE"};},delete:async()=>{globalThis.deleteCount++;}}; models={list:async()=>globalThis.modelCatalog ?? [],generateContent:async request=>{calls.push(request);const next=responses.shift();if(typeof next==='function')return next();if(next instanceof Error)throw next;return next;}}; };
 const source=readFileSync(new URL('../server/providers.ts',import.meta.url),'utf8')
  .replace("'./runUsage.js'",JSON.stringify(new URL('../server/runUsage.ts',import.meta.url).href))
  .replace("'./apiKeys.js'",JSON.stringify(new URL('../server/apiKeys.ts',import.meta.url).href))
@@ -38,13 +38,14 @@ responses=MODEL_OPTIONS.map(()=>new Error());
 assert.equal((await generateWithFallback(request)).text,'router annotation');
 delete process.env.OPENROUTER_API_KEY;
 responses=MODEL_OPTIONS.map(()=>new Error());
-await assert.rejects(generateWithFallback(request),/could not complete|All configured providers failed|four-minute/g);
+await assert.rejects(generateWithFallback(request),/could not complete|All configured providers failed/g);
 console.log('Passed: default, every selection, deduplicated fallback, invalid model, failure cases and OpenRouter fallback.');
 calls=[];responses=[new Error('unavailable'),good];
-await assert.rejects(generateWithFallback(request,{maxAttempts:1}),/could not complete|All configured providers failed|four-minute/g);
+await assert.rejects(generateWithFallback(request,{maxAttempts:1}),/could not complete|All configured providers failed/g);
 assert.equal(calls.length,1);
 calls=[];
-await assert.rejects(generateWithFallback(request,{deadline:Date.now()-1}),/could not complete|All configured providers failed|four-minute/g);
+await assert.rejects(generateWithFallback(request,{deadline:Date.now()-1,stage:'Annotation writing'}),
+ error => error.code === 'AI_TIMEOUT' && /before Annotation writing could start/.test(error.message));
 assert.equal(calls.length,0);
 console.log('Passed single-attempt evidence budget and expired deadline.');
 for(const [status,code] of [[429,'AI_QUOTA'],[401,'AI_AUTH'],[404,'AI_MODEL'],[503,'AI_CAPACITY']]) {
@@ -259,3 +260,35 @@ assert.equal(together[0].uri,together[1].uri);
 assert.notEqual(together[0].uri,together[2].uri);
 await sameRunFiles.dispose();
 console.log('Passed same-audio concurrent provider upload deduplication with key isolation.');
+
+// Inject elapsed time on the failing SDK response without waiting minutes.
+const clock = Date.now;
+let now = clock();
+const expireAfter = ms => () => {
+ now += ms;
+ throw Object.assign(new Error('provider deadline exceeded'), {status:504});
+};
+try {
+ Date.now = () => now;
+ calls = []; usedKeys = [];
+ responses = [expireAfter(110000),good];
+ const neonStage = () => geminiKeyContext.run('isolated-key', () => generateWithFallback(paidRequest,
+   {stage:'Full-track listening',deadline:now+150000,maxAttempts:1}));
+ assert.equal((await neonStage()).text,'annotation');
+ assert.deepEqual(calls.map(c => c.config.httpOptions.timeout),[110000,40000]);
+ assert.deepEqual(usedKeys,['isolated-key','isolated-key']);
+ calls = []; responses = [expireAfter(110000),expireAfter(40000)];
+ await assert.rejects(neonStage(),err=>err.code==='AI_TIMEOUT' && /Full-track listening timed out after 150s/.test(err.message));
+ assert.equal(calls.length,2);
+ calls = []; responses = [Object.assign(new Error('denied'),{status:403})];
+ await assert.rejects(neonStage(),err=>err.code==='AI_AUTH');
+ assert.equal(calls.length,1);
+ calls = []; responses = [expireAfter(105000),good];
+ assert.equal((await generateWithFallback(request, {stage:'Annotation writing',metadataOnly:true,deadline:now+145000})).text,'annotation');
+ assert.deepEqual(calls.map(c=>c.config.httpOptions.timeout),[105000,40000]);
+ calls = []; responses = [expireAfter(12000),good];
+ await assert.rejects(generateWithFallback(request,{stage:'Annotation repair',deadline:now+20000}),
+   err=>err.code==='AI_TIMEOUT' && /Annotation repair timed out after 12s/.test(err.message));
+ assert.equal(calls.length,1);
+} finally { Date.now = clock; }
+console.log('Passed isolated stage retries, bounded elapsed time and safe failure messages.');

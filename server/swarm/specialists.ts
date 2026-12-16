@@ -218,7 +218,8 @@ export async function runListeningSwarm(
           config: { systemInstruction: BUDGET_COMBINED_PROMPT, responseMimeType: 'application/json' },
         },
         {
-          deadline: Math.min(deadline, Date.now() + 95000),
+          stage: extraPrompt ? 'Full-track coverage check' : 'Full-track listening',
+          deadline: Math.min(deadline, Date.now() + 150000),
           maxAttempts: hasNeon ? 1 : 2,
           audioFiles,
           thinkingLevel: 'LOW',
@@ -327,7 +328,8 @@ export async function runListeningSwarm(
           config: { systemInstruction: STRUCTURE_PROMPT, responseMimeType: 'application/json' },
         },
         {
-          deadline: Math.min(deadline, Date.now() + 60000),
+          stage: repairNote ? 'Full-track coverage check' : 'Structure and timing analysis',
+          deadline: Math.min(deadline, Date.now() + 125000),
           maxAttempts: 2,
           audioFiles,
           thinkingLevel: 'LOW',
@@ -410,7 +412,8 @@ export async function runListeningSwarm(
         config: { systemInstruction: INSTRUMENTS_PROMPT, responseMimeType: 'application/json' },
       },
       {
-        deadline: Math.min(deadline, Date.now() + 60000),
+        stage: 'Instrument and vocal analysis',
+        deadline: Math.min(deadline, Date.now() + 115000),
         maxAttempts: 2,
         audioFiles,
         thinkingLevel: 'LOW',
@@ -447,7 +450,8 @@ export async function runListeningSwarm(
         config: { systemInstruction: GLOBAL_PROMPT, responseMimeType: 'application/json' },
       },
       {
-        deadline: Math.min(deadline, Date.now() + 45000),
+        stage: 'Global music analysis',
+        deadline: Math.min(deadline, Date.now() + 100000),
         maxAttempts: 2,
         audioFiles,
         thinkingLevel: 'MINIMAL',

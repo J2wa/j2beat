@@ -1,6 +1,6 @@
 import { GEMINI_NEON_MODEL } from '../shared/models.js';
 import { segmentWritingHints } from '../shared/naturalMusicWriting.js';
-import { reportProgress } from './progress.js';
+import { analysisDeadline, reportProgress } from './progress.js';
 import { AnalysisError, GeminiAudioFiles, generateWithFallback } from './providers.js';
 import { researchSong, researchInstruction, unavailableResearch } from './songResearch.js';
 import { musicCacheContext } from './musicCache.js';
@@ -127,7 +127,7 @@ export async function generateMusicAnnotation(request: any, duration: number, ge
 }
 
 async function runMusicAnnotation(request: any, duration: number, generate: typeof generateWithFallback, research: typeof researchSong, fixedStarts?: number[]) {
-  const deadline = Date.now() + 240000;
+  const deadline = Math.min(Date.now() + 240000, analysisDeadline.getStore() ?? Infinity);
   const neon = request.model === GEMINI_NEON_MODEL;
   // Give the required draft first claim to Neon's remaining time. Research and
   // audio review can use a short window without blocking a valid annotation.
@@ -200,9 +200,10 @@ async function runMusicAnnotation(request: any, duration: number, generate: type
     + `\nFULL DURATION: ${duration} seconds. Preserve EVERY listening interval in order using Start Time fields. Cover zero through the actual recording end. No segment may exceed 60 seconds. Never call an early pause the outro or invent silence to cover missing audio.` + lockedTimeline}};
   const generateDraft = async (pass: typeof finalRequest, activity: string) => {
     try {
-      return await generate(pass, {deadline:draftDeadline, metadataOnly:!!evidence});
+      return await generate(pass, {deadline:draftDeadline, metadataOnly:!!evidence,
+        stage: activity === 'repairing the timeline' ? 'Timeline repair' : 'Annotation writing'});
     } catch (error) {
-      if (neon && error instanceof AnalysisError && error.code === 'AI_TIMEOUT') {
+      if (neon && error instanceof AnalysisError && error.code === 'AI_TIMEOUT' && !error.message.includes('timed out after')) {
         throw new AnalysisError('AI_TIMEOUT',504,`Gemini 4 Neon timed out while ${activity}. Retry the track or select a different model in Studio.`);
       }
       throw error;
@@ -221,7 +222,7 @@ async function runMusicAnnotation(request: any, duration: number, generate: type
   let audioQaIncomplete = true;
   const reviewDeadline = neon ? Math.min(deadline, Date.now() + 25000) : deadline;
   if (!fixedStarts?.length && reviewDeadline - Date.now() > (neon ? 12000 : 0) && request.contents.some((content: any) => content.parts.some((part: any) => part.inlineData?.data))) {
-    reportProgress('Reviewing draft against audio');
+    reportProgress('Reviewing draft against audio', attachResearch(result.text, songResearch, true));
     try {
       const reviewed = await generate({
         ...request,

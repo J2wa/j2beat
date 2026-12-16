@@ -25,7 +25,7 @@ export function classifyFailure(error: any, operation = 'generation'): AnalysisE
  if (status === 400 || status === 413 || status === 422) return new AnalysisError('AI_INPUT',502,'The provider rejected the audio or request format. Try a shorter MP3 clip or a Gemini model.');
  if (status === 404 && operation === 'audio upload') return new AnalysisError('AI_AUDIO_UPLOAD',502,'The AI provider could not prepare the audio upload. Retry or use a smaller audio file. This is an upload failure, not a model-access error.');
  if (status === 404) return new AnalysisError('AI_MODEL',503,'The provider could not find the requested model or audio resource. Please retry; if it persists, check model access.');
- if (/timeout|timed out|abort/.test(message+' '+error?.name)) return new AnalysisError('AI_TIMEOUT',504,'The AI took too long to respond. Try a shorter clip or another model.');
+ if (/timeout|timed out|abort|deadline exceeded/i.test(message+' '+error?.name)) return new AnalysisError('AI_TIMEOUT',504,'The AI took too long to respond. Try a shorter clip or another model.');
  if (/empty|incomplete|truncated/.test(message)) return new AnalysisError('AI_INCOMPLETE',502,'The AI returned an empty or incomplete annotation. Please retry or choose another model.');
  return new AnalysisError('AI_UNAVAILABLE',502,'The AI service could not complete the request after retries. Please try again shortly.');
 }
@@ -129,6 +129,8 @@ export class GeminiAudioFiles {
 }
 
 interface GenerationOptions {
+ // Only required stages opt into a larger per-call budget and transient replay.
+ stage?: string;
  deadline?: number;
  maxAttempts?: number;
  metadataOnly?: boolean;
@@ -155,8 +157,17 @@ export async function generateWithFallback(request: any, options: GenerationOpti
 }
 
 async function generate(request: any, options: GenerationOptions, audioFiles: GeminiAudioFiles) {
- const deadline = options.deadline ?? Date.now()+240000;
+ const stageStart = Date.now();
+ const deadline = options.deadline ?? stageStart + 240000;
+ const stage = options.stage ?? (options.metadataOnly ? 'Annotation writing' : 'AI processing');
  let tried = 0;
+ const timedOut = (upload = false) => {
+  const elapsed = Math.max(0, Math.round((Date.now() - stageStart) / 1000));
+  const name = upload ? stage + ' (audio upload)' : stage;
+  return new AnalysisError(upload ? 'AI_AUDIO_TIMEOUT' : 'AI_TIMEOUT', 504,
+   tried === 0 ? `The time limit was reached before ${name} could start. Retry the same track.`
+     : `${name} timed out after ${elapsed}s. Retry the same track or switch analysis modes.`);
+ };
  let failure: AnalysisError | undefined;
  const failures: AnalysisError[] = [];
  const discoveredKeys = new Set<string>();
@@ -186,12 +197,20 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
   let operation = 'generation';
   if(provider==='gemini' && !apiKey)continue;
   if(provider==='openrouter' && !process.env.OPENROUTER_API_KEY)continue;
-  if (Date.now() >= deadline) break;
+  if (Date.now() >= deadline || (options.stage && tried && deadline - Date.now() < 15000)) break;
   tried++;
-  if(tried > 1) reportProgress(`Retrying with ${model}`);
+  if (tried > 1) reportProgress(`Retrying ${stage} with ${model}`);
   const startedAt = Date.now();
-  const attemptLimit = neon ? 110000 : options.metadataOnly ? 90000 : 50000;
-  const timeout = () => Math.max(1, Math.min(attemptLimit, deadline-Date.now()));
+  // Leave one useful retry window on long calls. Upload and cache preparation
+  // consume the same stage budget, so recalculate just before generation.
+  const attemptLimit = options.stage ? (neon ? 110000 : options.metadataOnly ? 105000 : 85000)
+    : neon ? 110000 : options.metadataOnly ? 90000 : 50000;
+  const timeout = () => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error('Stage deadline exceeded');
+    const reserve = options.stage && tried === 1 && remaining >= 60000 ? Math.min(30000, Math.floor(remaining / 3)) : 0;
+    return Math.min(attemptLimit, remaining - reserve);
+  };
   try {
    let text: string | undefined;
    let usage: ProviderUsage | undefined;
@@ -291,6 +310,7 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
       }
     }
     operation = 'generation';
+    config.httpOptions.timeout = timeout();
     recordModelAttempt({audio: Boolean(firstAudio)});
     const result=await ai.models.generateContent({...request,model,contents:finalContents,config});
     text=result.text;
@@ -333,9 +353,18 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
     throw new AnalysisError('AI_NEON_ACCESS', failure.status, 'Gemini 4 Neon is unavailable for this request. Check your Gemini API project’s Neon access, billing, and quota in Google AI Studio.');
    }
    failures.push(failure);
-   console.warn('AI attempt failed', {provider, model, operation, code:failure.code, elapsedMs:Date.now()-startedAt});
+   console.warn('AI attempt failed', {stage, provider, model, operation, attempt:tried, code:failure.code, elapsedMs:Date.now()-startedAt});
+   // Prefer the configured failover chain. A single-route stage (notably
+   // Neon) can replay once on the same key without changing access policy.
+   const transient = failure.code === 'AI_TIMEOUT' || failure.code === 'AI_CAPACITY';
+   const hasNext = attempts.slice(attemptIndex + 1).some(a =>
+    a.provider === 'gemini' ? Boolean(a.apiKey) : Boolean(process.env.OPENROUTER_API_KEY));
+   if (options.stage && tried === 1 && transient && !hasNext && deadline - Date.now() >= 15000) {
+    attempts.push(attempts[attemptIndex]);
+    continue;
+   }
    if (neon && failure.code === 'AI_TIMEOUT' && operation === 'audio upload') {
-    throw new AnalysisError('AI_AUDIO_TIMEOUT',504,'Google timed out preparing the audio for Gemini 4 Neon. Retry the track or select a different model in Studio.');
+    throw timedOut(true);
    }
    // Model availability differs by API key/project and changes over time.
    // Discover only after generation returns 404, never for a missing audio file.
@@ -363,7 +392,7 @@ async function generate(request: any, options: GenerationOptions, audioFiles: Ge
    }
   }
  }
- if(Date.now() >= deadline) throw new AnalysisError('AI_TIMEOUT',504,'AI processing exceeded the four-minute limit. Try a shorter clip or another model.');
+ if (Date.now() >= deadline || failure?.code === 'AI_TIMEOUT') throw timedOut();
  if(failures.length > 1 && new Set(failures.map(f=>f.code)).size > 1) throw new AnalysisError('AI_RETRIES_FAILED',502,'AI attempts failed for different reasons ('+[...new Set(failures.map(f=>f.code.replace('AI_','').toLowerCase()))].join(', ')+'). Please retry. The final model error does not mean your audio is too large.');
  throw failure ?? new AnalysisError('AI_UNAVAILABLE',502,'All configured providers failed. Please try another model.');
 }

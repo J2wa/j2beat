@@ -826,7 +826,9 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         const completion = swarmRes.swarmMeta.humanizedAutomatically ? 'finished with polished wording' : 'completed';
         setHumanizationNotice(`${activeMode.label} ${completion}. Est. $${cost}.`);
       }
-      if (swarmRes.incomplete) setHumanizationNotice('Draft recovered. Tag review did not finish.');
+      if (swarmRes.incomplete) setHumanizationNotice(
+        `Draft recovered. ${swarmRes.recoveryReason ?? 'Processing stopped before all checks finished.'} Review the draft before finalizing.`
+      );
       else setCredits((prev) => prev - GENERATE_COST);
       setResult(annotation);
       const savedPath=importedSource.current?.path;
@@ -853,7 +855,9 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         setCacheReport(null);
         setRevisionHistory([{ id: `rev-${Date.now()}-draft`, label: 'Recovered AI Draft', timestamp: Date.now(), text: receivedDraft }]);
         saveAnnotation(receivedDraft, file, duration, currentArchiveId.current, null);
-        setHumanizationNotice('Draft recovered. Tag review did not finish.');
+        setHumanizationNotice(err instanceof Error && /timed out/.test(err.message)
+          ? `Draft recovered. ${err.message.split(' Retry the same track')[0]} Review the draft before finalizing.`
+          : 'Draft recovered. Processing stopped before all checks finished. Review the draft before finalizing.');
       } else {
         setError(err instanceof Error ? err.message : "Analysis failed. Please try again.");
       }

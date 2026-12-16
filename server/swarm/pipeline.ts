@@ -8,10 +8,10 @@ import { humanizeMusicWithMeta } from '../musicHumanizer.js';
 import type { ResearchReport } from '../../shared/research.js';
 import type { AcousticFingerprint, ModelCallCost, SwarmRunMeta } from '../../shared/swarmTypes.js';
 import { geminiApiKeys, geminiKeysForModel, paidGeminiApiKey } from '../apiKeys.js';
-import { reportProgress } from '../progress.js';
+import { analysisDeadline, reportProgress } from '../progress.js';
 import { GeminiAudioFiles, generateWithFallback } from '../providers.js';
 import { researchSong, researchSongWithUsage, unavailableResearch } from '../songResearch.js';
-import { saveInitialRun } from '../supabase.js';
+import { DEFAULT_PLAYBOOK, saveInitialRun } from '../supabase.js';
 import { emptyTokenUsage, estimateCallCostUsd, sumTokenUsage } from '../tokenPricing.js';
 import { synthesizeWithOrchestrator } from './orchestrator.js';
 import { runAudioPatchCritic } from './patchCritic.js';
@@ -51,12 +51,18 @@ export async function runSwarmAnnotation(
     });
   const duration = params.duration > 0 ? Math.floor(params.duration) : 0;
   const swarmMode = params.swarmMode ?? 'a1';
-  const deadline = Date.now() + 240000;
+  const deadline = analysisDeadline.getStore() ?? Date.now() + 280000;
+  // All cuts are measured from the same clock. Slow uploads and listeners
+  // cannot consume the writer's reserved time, even on a coverage recheck.
+  const listeningEnd = deadline - 125000;
+  const researchEnd = deadline - 105000;
+  const writingEnd = deadline - 25000;
+  const polishEnd = deadline - 15000;
   const audioFiles = new GeminiAudioFiles();
   const audioPart = { inlineData: { data: params.audio.data, mimeType: params.audio.type } };
 
   const generateWithSharedFiles: typeof generateWithFallback = (req, opts) =>
-    generate(req, { ...opts, audioFiles });
+    generate(req, { ...opts, audioFiles, deadline: Math.min(deadline, opts?.deadline ?? deadline) });
 
   try {
     const cache = musicCacheContext.getStore();
@@ -74,7 +80,7 @@ export async function runSwarmAnnotation(
         guidanceText: params.creativeGuidance,
         songHint: params.songHint,
         fingerprint: params.fingerprint,
-        deadline: deadline - 90000,
+        deadline: listeningEnd,
         audioFiles,
       },
       generateWithSharedFiles,
@@ -119,7 +125,7 @@ export async function runSwarmAnnotation(
             lyricalEvocation: bundle.global.lyricalEvocation,
             isInstrumental: bundle.global.isInstrumental,
           },
-          Math.min(deadline - 60000, Date.now() + 45000),
+          Math.min(researchEnd, Date.now() + 45000),
         );
         const actualResearchModel = researchModelUsed || researchModel;
         modelsUsed.research = actualResearchModel;
@@ -148,12 +154,23 @@ export async function runSwarmAnnotation(
       .join('\n');
 
     const retrievedKey = geminiApiKeys()[0] || geminiKeysForModel(params.requestedModel)[0];
-    const retrieved = await retrieveSwarmContext({
-      summaryHint,
-      genreTags: bundle.global.genreEraScene.tags,
-      isVocal: !bundle.global.isInstrumental,
-      apiKey: retrievedKey,
-    });
+    const fallback = { playbook: DEFAULT_PLAYBOOK, goldExemplars: [], promptBlock: '' };
+    const lookupMs = Math.min(10000, writingEnd - Date.now() - 70000);
+    let retrieved: Awaited<ReturnType<typeof retrieveSwarmContext>> = fallback;
+    if (lookupMs > 0) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        retrieved = await Promise.race([
+          retrieveSwarmContext({
+            summaryHint, genreTags: bundle.global.genreEraScene.tags,
+            isVocal: !bundle.global.isInstrumental, apiKey: retrievedKey,
+          }),
+          new Promise<typeof fallback>(resolve => { timer = setTimeout(() => resolve(fallback), lookupMs); }),
+        ]);
+      } catch {
+        // Optional style guidance must not prevent writing from listening evidence.
+      } finally { clearTimeout(timer); }
+    }
 
     // 4. Hydrogen / Flash-Lite Orchestrator & JSON Synthesizer.
     reportProgress(
@@ -173,7 +190,7 @@ export async function runSwarmAnnotation(
         isSimplified: params.isSimplified,
         swarmMode,
         requestedModel: params.requestedModel,
-        deadline: deadline - 25000,
+        deadline: writingEnd,
       },
       generateWithSharedFiles,
     );
@@ -192,7 +209,7 @@ export async function runSwarmAnnotation(
         research: songResearch,
         clicheBlocklist: retrieved.playbook.clicheBlocklist,
         criticModel: GEMINI_HYDROGEN_MODEL,
-        deadline: deadline - 8000,
+        deadline: polishEnd,
         audioFiles,
       },
       generateWithSharedFiles,
@@ -202,13 +219,14 @@ export async function runSwarmAnnotation(
 
     // 6. Conditional Semantic Humanizer (only if stylometric/cliché flags triggered).
     let finalText = critic.markdown;
+    reportProgress('Reviewing wording', finalText);
     let humanizedAutomatically = false;
     const needsStylePolish =
       critic.lintReport.stats.clicheCount > 0 ||
       critic.lintReport.stats.repeatedOpenings > 0 ||
       (critic.lintReport.stats.sectionCount >= 4 && critic.lintReport.stats.sentenceLengthStdDev < 2.0);
 
-    if (needsStylePolish && Date.now() + 10000 < deadline) {
+    if (needsStylePolish && Date.now() + 10000 < polishEnd) {
       const proseFields = musicProseFields(finalText);
       const flaggedIds = new Set<string>();
       for (const issue of critic.lintReport.issues) {
@@ -227,7 +245,10 @@ export async function runSwarmAnnotation(
       const humStart = Date.now();
       try {
         const humResult = proseFields.length
-          ? await humanizeMusicWithMeta(finalText, GEMINI_FLASH_LITE_MODEL, generateWithSharedFiles, {
+          ? await humanizeMusicWithMeta(finalText, GEMINI_FLASH_LITE_MODEL,
+            (req, opts) => generateWithSharedFiles(req, {
+              ...opts, deadline: Math.min(polishEnd, Date.now() + 35000, opts?.deadline ?? polishEnd),
+            }), {
               fieldIds,
               extraSystemRules: retrieved.promptBlock,
             })
@@ -263,7 +284,7 @@ export async function runSwarmAnnotation(
       evidence: { global: bundle.global, intervals: bundle.instruments },
       audio: missingDescriptions ? { data: params.audio.data, mimeType: params.audio.type } : undefined,
       research: songResearch,
-      deadline: deadline + 48000,
+      deadline,
     }, async (request, options) => {
       const started = Date.now();
       const result = await generateWithSharedFiles(request, {
@@ -275,6 +296,7 @@ export async function runSwarmAnnotation(
       allCalls.push({agent: 'global_tag_review', model, usage, costUsd: estimateCallCostUsd(model, usage), durationMs: Date.now() - started});
       return result;
     });
+    reportProgress('Saving annotation', finalText);
     const finalLintReport = lintAnnotation(finalText, duration, retrieved.playbook.clicheBlocklist);
     const totals = sumTokenUsage(allCalls);
     const measured = runUsage.getStore();

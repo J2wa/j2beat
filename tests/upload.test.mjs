@@ -69,3 +69,27 @@ const completed = await annotateAudioSwarm(file, {onPreview: text => previews.pu
 assert.deepEqual(previews, ['Original track annotation']);
 assert.equal(completed.text, 'Repaired track annotation');
 assert.equal(completed.runId, 'one-run');
+
+globalThis.fetch = async url => url === '/api/upload'
+  ? Response.json({clientToken:'temporary-token'})
+  : new Response(JSON.stringify({text:'Safe draft',incomplete:true,recoveryReason:'Annotation repair timed out after 32s.'}),
+    {headers:{'Content-Type':'application/x-ndjson'}});
+const recovered = await annotateAudioSwarm(file, {});
+assert.equal(recovered.text,'Safe draft');
+assert.equal(recovered.incomplete,true);
+assert.match(recovered.recoveryReason,/Annotation repair timed out after 32s/);
+
+globalThis.fetch = async url => url === '/api/upload'
+  ? Response.json({clientToken:'temporary-token'})
+  : new Response(new ReadableStream({
+      pull(controller) {
+        if (!this.sent) {
+          controller.enqueue(new TextEncoder().encode(JSON.stringify({stage:'Reviewing draft against audio',preview:'Validated draft'})+'\n'));
+          this.sent=true;
+        } else controller.error(new DOMException('Expired','TimeoutError'));
+      },
+    }),{headers:{'Content-Type':'application/x-ndjson'}});
+let lastDraft;
+await assert.rejects(annotateAudioSwarm(file,{onPreview:t=>{lastDraft=t;}}),/Reviewing draft against audio timed out after \d+s total/);
+assert.equal(lastDraft,'Validated draft');
+console.log('Passed interrupted preview recovery, last-stage reporting and final unterminated stream records.');
