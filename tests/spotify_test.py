@@ -5,13 +5,25 @@ spec=importlib.util.spec_from_file_location('spotify',Path(__file__).parents[1]/
 module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
 class ImportTests(unittest.TestCase):
  def setUp(self):
-  self.env=patch.dict(os.environ,{'USER_PASSWORD':'test-password','BLOB_READ_WRITE_TOKEN':'test-blob'});self.env.start()
-  payload=base64.urlsafe_b64encode(json.dumps({'name':'Test','exp':time.time()*1000+60000}).encode()).decode().rstrip('=')
-  sig=base64.urlsafe_b64encode(hmac.new(b'test-password',('aces-music-session:v1:'+payload).encode(),hashlib.sha256).digest()).decode().rstrip('=')
-  self.headers={'Cookie':'aces_music_session='+payload+'.'+sig,'Host':'music.test','Origin':'https://music.test'}
+  self.env=patch.dict(os.environ,{'USER_PASSWORD':'test-password','ADMIN_PASSWORD':'','MUSIC_EXPORT_ACCOUNT_PASSWORD_HASHES':'','BLOB_READ_WRITE_TOKEN':'test-blob'});self.env.start()
+  self.headers=self.make_headers('test-password',{'name':'Test','exp':time.time()*1000+60000})
  def tearDown(self): self.env.stop()
- def call(self,body):
-  h=module.handler.__new__(module.handler);data=json.dumps(body).encode();h.headers={**self.headers,'Content-Length':str(len(data))};h.rfile=io.BytesIO(data);result=[];h.reply=lambda status,data:result.append((status,data));h.do_POST();return result[0]
+ def make_headers(self,secret,data,origin='https://music.test',host='music.test',extra_cookie=''):
+  payload=base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip('=')
+  sig=base64.urlsafe_b64encode(hmac.new(secret.encode('utf-8'),('aces-music-session:v1:'+payload).encode('utf-8'),hashlib.sha256).digest()).decode().rstrip('=')
+  cookie='aces_music_session='+payload+'.'+sig
+  if extra_cookie: cookie=extra_cookie+'; '+cookie
+  headers={'Cookie':cookie,'Host':host}
+  if origin is not None: headers['Origin']=origin
+  return headers
+ def call(self,body,headers=None):
+  h=module.handler.__new__(module.handler);data=json.dumps(body).encode();h.headers={**(self.headers if headers is None else headers),'Content-Length':str(len(data))};h.rfile=io.BytesIO(data);result=[];h.reply=lambda status,data:result.append((status,data));h.do_POST();return result[0]
+ def mock_import(self,headers=None):
+  def download(command,folder,env,notify):
+   Path(folder,'Test song.mp3').write_bytes(b'fake audio');return types.SimpleNamespace(returncode=0,stdout=b'',stderr=b'')
+  requests=types.SimpleNamespace(put=lambda url,**kwargs:types.SimpleNamespace(ok=kwargs['headers']['x-vercel-blob-access']=='private'))
+  with patch.dict(sys.modules,{'requests':requests}),patch.object(module,'run_download',side_effect=download):
+   return self.call({'url':'https://open.spotify.com/track/'+'a'*22,'rightsConfirmed':True},headers=headers)
  def test_auth_and_origin(self):
   self.assertTrue(module.valid_session(self.headers));self.assertFalse(module.valid_session({**self.headers,'Origin':'https://evil.test'}));self.assertFalse(module.valid_session({}))
  def test_reject_playlist_and_unconfirmed(self):
@@ -121,4 +133,88 @@ class ImportTests(unittest.TestCase):
   self.assertEqual(module.download_failure(missing)['code'],'IMPORT_DEPENDENCY')
   blocked=types.SimpleNamespace(returncode=1,stderr=b'ACES_STAGE:download\nSign in to confirm you are not a bot',stdout=b'')
   self.assertEqual(module.download_failure(blocked)['code'],'IMPORT_SOURCE_BLOCKED')
+ def test_auth_modes_without_and_with_admin_password(self):
+  exp=time.time()*1000+60000
+  # Regular user without ADMIN_PASSWORD
+  headers=self.make_headers('test-password',{'name':'User','role':'user','exp':exp})
+  self.assertTrue(module.valid_session(headers))
+  self.assertEqual(self.mock_import(headers)[0],200)
+  # Regular user WITH ADMIN_PASSWORD
+  with patch.dict(os.environ,{'USER_PASSWORD':'test-password','ADMIN_PASSWORD':'admin-password'}):
+   headers=self.make_headers('test-password:admin-password',{'name':'User','role':'user','exp':exp})
+   self.assertTrue(module.valid_session(headers))
+   self.assertEqual(self.mock_import(headers)[0],200)
+   # Admin user WITH USER_PASSWORD + ADMIN_PASSWORD
+   admin_headers=self.make_headers('test-password:admin-password',{'name':'Admin','role':'admin','exp':exp})
+   self.assertTrue(module.valid_session(admin_headers))
+   self.assertEqual(module.verify_session(admin_headers)[1]['role'],'admin')
+   self.assertEqual(self.mock_import(admin_headers)[0],200)
+   # Cookie signed only with USER_PASSWORD when ADMIN_PASSWORD is set is rejected as unauthenticated
+   stale_secret_headers=self.make_headers('test-password',{'name':'User','role':'user','exp':exp})
+   self.assertFalse(module.valid_session(stale_secret_headers))
+   self.assertEqual(module.verify_session(stale_secret_headers),('unauthenticated',None))
+   self.assertEqual(self.call({'url':'https://open.spotify.com/track/'+'a'*22,'rightsConfirmed':True},headers=stale_secret_headers),(401,{'error':'Please sign in to import music.'}))
+  # Admin user WITH ONLY ADMIN_PASSWORD (USER_PASSWORD empty)
+  with patch.dict(os.environ,{'USER_PASSWORD':'','ADMIN_PASSWORD':'admin-password'}):
+   admin_only_headers=self.make_headers(':admin-password',{'name':'Admin','role':'admin','exp':exp})
+   self.assertTrue(module.valid_session(admin_only_headers))
+   self.assertEqual(self.mock_import(admin_only_headers)[0],200)
+ def test_expired_and_forged_sessions(self):
+  body={'url':'https://open.spotify.com/track/'+'a'*22,'rightsConfirmed':True}
+  past=time.time()*1000-60000
+  expired_msg='Your session has expired. Please sign in again to import music.'
+  # Expired without ADMIN_PASSWORD
+  expired_headers=self.make_headers('test-password',{'name':'User','role':'user','exp':past})
+  self.assertFalse(module.valid_session(expired_headers))
+  self.assertEqual(module.verify_session(expired_headers),('expired',None))
+  self.assertEqual(self.call(body,headers=expired_headers),(401,{'error':expired_msg}))
+  # Expired with ADMIN_PASSWORD for both regular and admin roles
+  with patch.dict(os.environ,{'USER_PASSWORD':'test-password','ADMIN_PASSWORD':'admin-password'}):
+   for role in ('user','admin'):
+    headers=self.make_headers('test-password:admin-password',{'name':'Account','role':role,'exp':past})
+    self.assertFalse(module.valid_session(headers))
+    self.assertEqual(module.verify_session(headers),('expired',None))
+    self.assertEqual(self.call(body,headers=headers),(401,{'error':expired_msg}))
+   # Forged/tampered cookie with past exp must NOT leak 'expired'
+   forged=self.make_headers('wrong-secret',{'name':'Account','role':'user','exp':past})
+   self.assertEqual(module.verify_session(forged),('unauthenticated',None))
+   self.assertEqual(self.call(body,headers=forged),(401,{'error':'Please sign in to import music.'}))
+   # Non-finite or boolean exp must NOT classify as 'expired'
+   for bad_exp in (True,False,float('nan'),float('inf')):
+    bad=self.make_headers('test-password:admin-password',{'name':'Account','role':'user','exp':bad_exp})
+    self.assertEqual(module.verify_session(bad),('unauthenticated',None))
+    self.assertEqual(self.call(body,headers=bad),(401,{'error':'Please sign in to import music.'}))
+ def test_missing_cookie_unconfigured_origin_and_invalid_role(self):
+  body={'url':'https://open.spotify.com/track/'+'a'*22,'rightsConfirmed':True}
+  self.assertEqual(self.call(body,headers={}),(401,{'error':'Please sign in to import music.'}))
+  with patch.dict(os.environ,{'USER_PASSWORD':'','ADMIN_PASSWORD':''}):
+   self.assertEqual(self.call(body,headers=self.headers),(401,{'error':'Please sign in to import music.'}))
+  bad_origin={**self.headers,'Origin':'https://evil.test'}
+  self.assertFalse(module.valid_session(bad_origin))
+  self.assertEqual(self.call(body,headers=bad_origin),(403,{'error':'Request origin is not allowed.'}))
+  # Default port stripped to match URL.host in JS
+  default_port={**self.headers,'Origin':'https://music.test:443','Host':'music.test'}
+  self.assertTrue(module.valid_session(default_port))
+  exp=time.time()*1000+60000
+  for role in ('superadmin',None):
+   bad_role=self.make_headers('test-password',{'name':'User','role':role,'exp':exp})
+   self.assertEqual(self.call(body,headers=bad_role),(401,{'error':'Please sign in to import music.'}))
+ def test_export_password_version_and_unrelated_cookies(self):
+  digest=hashlib.sha256(b'owner-export').hexdigest()
+  version=base64.urlsafe_b64encode(hashlib.sha256(f'Owner\0{digest}'.encode('utf-8')).digest()).decode('ascii').rstrip('=')
+  exp=time.time()*1000+60000
+  body={'url':'https://open.spotify.com/track/'+'a'*22,'rightsConfirmed':True}
+  with patch.dict(os.environ,{'USER_PASSWORD':'test-password','ADMIN_PASSWORD':'admin-password','MUSIC_EXPORT_ACCOUNT_PASSWORD_HASHES':json.dumps({'Owner':digest})}):
+   valid_owner=self.make_headers('test-password:admin-password',{'name':'Owner','role':'user','exportVersion':version,'exp':exp},extra_cookie='weird="a;b:c", bad[cookie]=val')
+   self.assertTrue(module.valid_session(valid_owner))
+   self.assertEqual(self.mock_import(valid_owner)[0],200)
+   for bad_version in (None,'wrong-version'):
+    data={'name':'Owner','role':'user','exp':exp}
+    if bad_version is not None: data['exportVersion']=bad_version
+    headers=self.make_headers('test-password:admin-password',data)
+    self.assertEqual(module.verify_session(headers),('expired',None))
+    self.assertEqual(self.call(body,headers=headers),(401,{'error':'Your session has expired. Please sign in again to import music.'}))
+   admin_owner=self.make_headers('test-password:admin-password',{'name':'Owner','role':'admin','exp':exp})
+   self.assertTrue(module.valid_session(admin_owner))
+   self.assertEqual(self.mock_import(admin_owner)[0],200)
 if __name__=='__main__': unittest.main()

@@ -1,25 +1,127 @@
 """Single-track spotDL import. Audio is persisted privately, never in a response body."""
 from http.server import BaseHTTPRequestHandler
-from http.cookies import SimpleCookie
-import base64, hashlib, hmac, json, os, re, subprocess, sys, tempfile, time, uuid, queue, threading
+import base64, hashlib, hmac, json, math, os, re, subprocess, sys, tempfile, time, uuid, queue, threading
 from pathlib import Path
 from urllib.parse import urlparse, quote
 
 
-def valid_session(headers):
+def _header(headers, name):
+    value = headers.get(name)
+    if value is not None:
+        return value
+    target = name.lower()
+    for key, val in headers.items():
+        if isinstance(key, str) and key.lower() == target:
+            return val
+    return None
+
+
+def signing_secret():
+    # Keep synchronized with signingSecret() in server/auth.ts.
+    user_password = os.environ.get('USER_PASSWORD', '')
+    admin_password = os.environ.get('ADMIN_PASSWORD', '')
+    if admin_password:
+        return f'{user_password}:{admin_password}'
+    return user_password
+
+
+def same_origin(headers):
+    origin = _header(headers, 'Origin')
+    if not origin:
+        return True
     try:
-        password = os.environ.get('USER_PASSWORD', '')
-        if not password: return False
-        origin = headers.get('Origin')
-        if origin and urlparse(origin).netloc != headers.get('Host'): return False
-        cookie = SimpleCookie(headers.get('Cookie', ''))
-        token = cookie['aces_music_session'].value
-        if len(token) > 2048: return False
-        payload, signature = token.split('.')
-        expected = base64.urlsafe_b64encode(hmac.new(password.encode(), ('aces-music-session:v1:'+payload).encode(), hashlib.sha256).digest()).decode().rstrip('=')
-        data = json.loads(base64.urlsafe_b64decode(payload+'='*(-len(payload)%4)))
-        return hmac.compare_digest(signature, expected) and isinstance(data.get('name'), str) and 0 < len(data['name']) <= 80 and data.get('exp',0) > time.time()*1000
-    except Exception: return False
+        parsed = urlparse(origin)
+        if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+            return False
+        origin_host = parsed.netloc
+        if parsed.scheme == 'http' and origin_host.endswith(':80'):
+            origin_host = origin_host[:-3]
+        elif parsed.scheme == 'https' and origin_host.endswith(':443'):
+            origin_host = origin_host[:-4]
+        return origin_host == _header(headers, 'Host')
+    except Exception:
+        return False
+
+
+def session_cookie_token(headers):
+    raw = str(_header(headers, 'Cookie') or '')
+    prefix = 'aces_music_session='
+    for entry in raw.split(';'):
+        item = entry.strip()
+        if item.startswith(prefix):
+            return item[len(prefix):]
+    return ''
+
+
+def export_password_version(name):
+    # Keep synchronized with exportPasswordVersion() in server/exportIdentity.ts.
+    try:
+        accounts = json.loads(os.environ.get('MUSIC_EXPORT_ACCOUNT_PASSWORD_HASHES', '') or '{}')
+        if not isinstance(accounts, dict) or name not in accounts:
+            return None
+        digest = accounts[name]
+        if not isinstance(digest, str) or not re.fullmatch(r'[a-f0-9]{64}', digest):
+            return None
+        raw = f'{name}\0{digest}'.encode('utf-8')
+        return base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).decode('ascii').rstrip('=')
+    except Exception:
+        return None
+
+
+def verify_session(headers):
+    # Keep synchronized with inspectSession() in server/auth.ts.
+    if not same_origin(headers):
+        return ('invalid_origin', None)
+    try:
+        secret = signing_secret()
+        if not secret:
+            return ('unauthenticated', None)
+        token = session_cookie_token(headers)
+        if not token or len(token) > 2048:
+            return ('unauthenticated', None)
+        parts = token.split('.')
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            return ('unauthenticated', None)
+        payload, signature = parts
+        expected = base64.urlsafe_b64encode(
+            hmac.new(
+                secret.encode('utf-8'),
+                ('aces-music-session:v1:' + payload).encode('utf-8'),
+                hashlib.sha256,
+            ).digest()
+        ).decode('ascii').rstrip('=')
+        if not hmac.compare_digest(signature, expected):
+            return ('unauthenticated', None)
+        data = json.loads(
+            base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)).decode('utf-8')
+        )
+        if not isinstance(data, dict):
+            return ('unauthenticated', None)
+        name = data.get('name')
+        exp = data.get('exp')
+        if (
+            not isinstance(name, str)
+            or not 0 < len(name) <= 80
+            or not isinstance(exp, (int, float))
+            or isinstance(exp, bool)
+            or not math.isfinite(exp)
+        ):
+            return ('unauthenticated', None)
+        if 'role' in data and data['role'] not in ('user', 'admin'):
+            return ('unauthenticated', None)
+        role = 'admin' if data.get('role') == 'admin' and bool(os.environ.get('ADMIN_PASSWORD', '')) else 'user'
+        if exp <= time.time() * 1000:
+            return ('expired', None)
+        version = export_password_version(name)
+        if role == 'user' and version and data.get('exportVersion') != version:
+            return ('expired', None)
+        return ('valid', {'name': name, 'role': role, 'exp': exp})
+    except Exception:
+        return ('unauthenticated', None)
+
+
+def valid_session(headers):
+    return verify_session(headers)[0] == 'valid'
 
 
 class CookieConfigurationError(ValueError):
@@ -220,7 +322,13 @@ class handler(BaseHTTPRequestHandler):
         self.wfile.write((json.dumps(data)+'\n').encode()); self.wfile.flush()
 
     def do_POST(self):
-        if not valid_session(self.headers): return self.reply(401, {'error':'Please sign in to import music.'})
+        auth_status, _ = verify_session(self.headers)
+        if auth_status == 'invalid_origin':
+            return self.reply(403, {'error': 'Request origin is not allowed.'})
+        if auth_status == 'expired':
+            return self.reply(401, {'error': 'Your session has expired. Please sign in again to import music.'})
+        if auth_status != 'valid':
+            return self.reply(401, {'error': 'Please sign in to import music.'})
         try:
             length = int(self.headers.get('Content-Length','0'))
             if length < 1 or length > 2048: return self.reply(400, {'error':'Invalid import request.'})

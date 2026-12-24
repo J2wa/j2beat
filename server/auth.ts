@@ -24,6 +24,12 @@ export function authenticatePassword(value: string): UserRole | null {
   return null;
 }
 
+export type SessionInspection =
+  | { status: 'valid'; session: Session }
+  | { status: 'expired' }
+  | { status: 'unauthenticated' };
+
+// Keep synchronized with signing_secret() in api/spotify.py.
 function signingSecret() {
   if (process.env.ADMIN_PASSWORD) {
     return `${process.env.USER_PASSWORD || ''}:${process.env.ADMIN_PASSWORD}`;
@@ -48,35 +54,56 @@ export function sessionCookie(name: string, req?: CookieRequest, role: UserRole 
 export const clearCookie = (req?: CookieRequest) =>
   `${COOKIE}=; HttpOnly${secureCookie(req)}; SameSite=Strict; Path=/; Max-Age=0`;
 
-export function session(req: any): Session | null {
-  if (!configured()) return null;
+// Keep synchronized with verify_session() in api/spotify.py.
+export function inspectSession(req: any): SessionInspection {
+  if (!configured()) return { status: 'unauthenticated' };
   try {
     const token = String(req?.headers?.cookie || '')
       .split(';')
       .map(s => s.trim())
       .find(s => s.startsWith(COOKIE + '='))
       ?.slice(COOKIE.length + 1);
-    if (!token || token.length > 2048) return null;
+    if (!token || token.length > 2048) return { status: 'unauthenticated' };
     const [payload, signature, extra] = token.split('.');
-    if (!payload || !signature || extra || !timingSafeEqual(digest(signature), digest(sign(payload)))) return null;
+    if (!payload || !signature || extra || !timingSafeEqual(digest(signature), digest(sign(payload)))) {
+      return { status: 'unauthenticated' };
+    }
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString());
     if (
+      !data ||
+      typeof data !== 'object' ||
       typeof data.name !== 'string' ||
       data.name.length === 0 ||
       data.name.length > 80 ||
       typeof data.exp !== 'number' ||
-      data.exp <= Date.now()
+      !Number.isFinite(data.exp)
     ) {
-      return null;
+      return { status: 'unauthenticated' };
+    }
+    if (data.role !== undefined && data.role !== 'user' && data.role !== 'admin') {
+      return { status: 'unauthenticated' };
     }
     const role: UserRole = data.role === 'admin' && adminConfigured() ? 'admin' : 'user';
-    if (data.role !== undefined && data.role !== 'user' && data.role !== 'admin') return null;
+    if (data.exp <= Date.now()) return { status: 'expired' };
     const version = exportPasswordVersion(data.name);
-    if (role === 'user' && version && data.exportVersion !== version) return null;
-    return { name: data.name, role, exp: data.exp, ...(version ? { exportVerified: data.exportVersion === version } : {}) };
+    if (role === 'user' && version && data.exportVersion !== version) return { status: 'expired' };
+    return {
+      status: 'valid',
+      session: {
+        name: data.name,
+        role,
+        exp: data.exp,
+        ...(version ? { exportVerified: data.exportVersion === version } : {}),
+      },
+    };
   } catch {
-    return null;
+    return { status: 'unauthenticated' };
   }
+}
+
+export function session(req: any): Session | null {
+  const result = inspectSession(req);
+  return result.status === 'valid' ? result.session : null;
 }
 
 export function sameOrigin(req: any) {
@@ -95,7 +122,12 @@ export function requireSession(req: any, res: any) {
     res.status(403).json({ error: 'Request origin is not allowed.' });
     return false;
   }
-  if (!session(req)) {
+  const result = inspectSession(req);
+  if (result.status === 'expired') {
+    res.status(401).json({ error: 'Your session has expired. Please sign in again.' });
+    return false;
+  }
+  if (result.status !== 'valid') {
     res.status(401).json({ error: 'Please sign in to continue.' });
     return false;
   }
