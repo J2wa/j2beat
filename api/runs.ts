@@ -8,6 +8,7 @@ import { paidGeminiApiKey } from '../server/apiKeys.js';
 import { requireAdmin, requireSession, session } from '../server/auth.js';
 import { buildEmbeddingSummary, embedText } from '../server/embeddings.js';
 import { musicCacheAdmin, updateMusicCache } from '../server/musicCache.js';
+import { sendStorageError } from '../server/storageErrors.js';
 import {
   canFinalizeRun,
   finalizeRun,
@@ -52,7 +53,10 @@ async function handler(req: any, res: any) {
       try {
         return res.status(200).json({ pending: await getPendingAnnotation(session(req)!.name) });
       } catch (error) {
-        if (error instanceof AnnotationDraftError) return res.status(error.status).json({ error: error.message });
+        if (error instanceof AnnotationDraftError) {
+          if (error.storageUnavailable) return sendStorageError(res, error);
+          return res.status(error.status).json({ error: error.message });
+        }
         throw error;
       }
     }
@@ -143,7 +147,10 @@ async function handler(req: any, res: any) {
       });
     }
   }
-  if (draftReadError) return res.status(draftReadError.status).json({ error: draftReadError.message });
+  if (draftReadError) {
+    if (draftReadError.storageUnavailable) return sendStorageError(res, draftReadError);
+    return res.status(draftReadError.status).json({ error: draftReadError.message });
+  }
   if (b.draftId != null && (typeof b.draftId !== 'string' || draft?.id !== b.draftId)) {
     return res.status(409).json({ error: 'This draft is no longer pending. Reload Studio to check its status.' });
   }
@@ -228,7 +235,10 @@ async function handler(req: any, res: any) {
       diff,
     });
   } catch (error) {
-    if (error instanceof AnnotationDraftError) return res.status(error.status).json({ error: error.message });
+    if (error instanceof AnnotationDraftError) {
+      if (error.storageUnavailable) return sendStorageError(res, error);
+      return res.status(error.status).json({ error: error.message });
+    }
     return res.status(502).json({ error: error instanceof Error ? error.message : 'Could not save finalized annotation.' });
   }
 }

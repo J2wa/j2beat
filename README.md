@@ -6,9 +6,9 @@ A music annotation workspace for timed song sections and whole-track notes. Open
 `npm ci`, then `npm run dev`. `npm run lint` checks TypeScript; `npm run build` creates the production frontend. Local Vite alone does not serve the Vercel API functions. Use Vercel's development runtime to test live AI requests.
 
 ## Vercel
-Production is [music.acesintelligence.xyz](https://music.acesintelligence.xyz), project `j2beat` in the `aces-intelligence` team. Build from the repository root using the Vite preset and [vercel.json](vercel.json). Configure the shared login, server-side provider keys, and private Blob storage in Vercel.
+Production is [music.acesintelligence.xyz](https://music.acesintelligence.xyz), project `j2beat` in the `aces-intelligence` team. Build from the repository root using the Vite preset and [vercel.json](vercel.json). Configure the shared login, server-side provider keys, Supabase durable state, and private Cloudflare R2 audio storage in Vercel. See [docs/BLOB_RECOVERY_AND_STORAGE_MIGRATION.md](docs/BLOB_RECOVERY_AND_STORAGE_MIGRATION.md) for setup, cutover, owner recovery, and rollback instructions.
 
-Larger audio files can use private multipart upload. Saved annotation metadata is browser-local, and imported audio can use private Vercel Blob storage. The shared-password login controls workspace access. The local credit counter is for convenience.
+Larger audio files use authenticated short-lived presigned uploads to private Cloudflare R2 storage (up to 100 MB), and imported audio is stored under account-scoped private R2 prefixes (`music/<account-hash>/<uuid>.mp3`). Legacy Vercel Blob code paths remain strictly feature-flagged off by default (`ACES_LEGACY_BLOB_FALLBACK=false`) and guarded by an in-process circuit breaker. Saved annotation metadata is browser-local. The shared-password login controls workspace access. The local credit counter is for convenience.
 
 See the [annotation SOP](Music_Annotation_SOP.md), [annotation template](Human_Music_Annotation_Template.md), and [implementation notes](docs/CONCEPTS_AND_PROMPTS.md).
 
@@ -23,11 +23,11 @@ The Studio remembers the user's analysis mode in the current browser.
 
 Set server-only `GEMINI_API_KEY` and/or `OPENROUTER_API_KEY` with an audio-capable `OPENROUTER_MODEL`. Set server-only `GEMINI_PAID_API_KEY` with Gemini 4 Neon access to enable Mode 3. Provider fallback can send audio to the secondary provider and incur additional charges. All attempts failing preserves the draft and leaves local credits available.
 
-Admins can change the Studio's default analysis mode. The default applies to users who have yet to choose their own mode in the current browser. The setting is stored in private Vercel Blob storage at `config/paid-model-access.json`.
+Admins can change the Studio's default analysis mode. The default applies to users who have yet to choose their own mode in the current browser. Model policies, encrypted admin Gemini-key settings, and pending annotation drafts are stored in server-only Supabase PostgreSQL tables with strict RLS and transactional CAS RPCs (`supabase/migrations/20261226180000_durable_state_storage.sql`), failing closed until migration or explicit owner recovery completes.
 
 All generated and refined outputs receive an evidence-first natural-writing directive, overriding formulaic style instructions while preserving parser field labels. Accuracy cannot be guaranteed by a prompt; human listening review remains necessary.
 
-Large audio files use private direct multipart uploads (up to 100 MB), bypassing the function request body limit. Analysis consumes and deletes uploaded temporary files; interrupted uploads may need manual cleanup. Provider context, audio duration, and runtime limits still apply. Blob store: j2beat-audio. Connect it to the project with Blob credentials if OIDC access is unavailable.
+Large audio files use short-lived, scoped presigned PUT uploads to private Cloudflare R2 (up to 100 MB), bypassing the function request body limit. Analysis consumes and deletes uploaded temporary files; bucket lifecycle rules clean residual expired objects at zero list-operation cost. Provider context, audio duration, and runtime limits still apply.
 
 
 ## Shared-password login

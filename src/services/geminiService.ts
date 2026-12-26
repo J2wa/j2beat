@@ -1,7 +1,6 @@
 import { DEFAULT_MODEL, type ModelId, type SwarmMode } from '../../shared/models';
 import type { AcousticFingerprint, SwarmRunMeta } from '../../shared/swarmTypes';
 import { splitResearch } from '../../shared/research';
-import { put } from "@vercel/blob/client";
 import type { CacheReport } from "../../shared/musicCache";
 import type { RevisionScope } from "../../shared/scopedRevision";
 const progress = (stage:string) => window.dispatchEvent(new CustomEvent('analysis-progress',{detail:stage}));
@@ -30,6 +29,103 @@ export class AnnotationGenerationError extends Error {
     super(message);
   }
 }
+
+export async function uploadAudioToPresignedUrl(
+  uploadUrl: string,
+  file: File,
+  headers: Record<string, string>,
+  options: { timeoutMs?: number; expiresAt?: string; onProgress?: (percentage: number) => void } = {},
+): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  if (options.expiresAt) {
+    const expiryMs = Date.parse(options.expiresAt);
+    if (Number.isFinite(expiryMs) && expiryMs <= Date.now()) {
+      throw new AnnotationGenerationError(
+        'The upload link expired before the transfer finished. The AI has not started. Please retry.',
+        'UPLOAD_URL_EXPIRED',
+      );
+    }
+  }
+
+  const classifyStatus = (status: number) => {
+    if (status === 403) {
+      return new AnnotationGenerationError(
+        'The upload link expired before the transfer finished. The AI has not started. Please retry.',
+        'UPLOAD_URL_EXPIRED',
+      );
+    }
+    if (status === 429 || status === 503) {
+      return new AnnotationGenerationError(
+        'Audio storage is temporarily unavailable. Please wait before retrying. The AI has not started.',
+        'STORAGE_UNAVAILABLE',
+      );
+    }
+    return new AnnotationGenerationError(
+      'Audio upload failed or exceeded 2 minutes. The AI has not started. Check your connection or try a smaller audio file.',
+      'UPLOAD_FAILED',
+    );
+  };
+
+  if (typeof XMLHttpRequest !== 'undefined') {
+    await new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', uploadUrl, true);
+      xhr.timeout = timeoutMs;
+      for (const [key, value] of Object.entries(headers)) {
+        if (key.toLowerCase() === 'content-length') continue;
+        xhr.setRequestHeader(key, value);
+      }
+      if (xhr.upload && options.onProgress) {
+        xhr.upload.onprogress = event => {
+          if (event.lengthComputable && event.total > 0) {
+            options.onProgress?.((event.loaded / event.total) * 100);
+          }
+        };
+      }
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve();
+        else reject(classifyStatus(xhr.status));
+      };
+      xhr.onerror = () => reject(new AnnotationGenerationError(
+        'Audio upload failed or exceeded 2 minutes. The AI has not started. Check your connection or try a smaller audio file.',
+        'UPLOAD_FAILED',
+      ));
+      xhr.ontimeout = () => reject(new AnnotationGenerationError(
+        'Audio upload failed or exceeded 2 minutes. The AI has not started. Check your connection or try a smaller audio file.',
+        'UPLOAD_FAILED',
+      ));
+      xhr.onabort = () => reject(new AnnotationGenerationError(
+        'Audio upload was canceled. The AI has not started. Please retry.',
+        'UPLOAD_FAILED',
+      ));
+      xhr.send(file);
+    });
+    return;
+  }
+
+  const safeHeaders: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === 'content-length') continue;
+    safeHeaders[key] = value;
+  }
+  let response: Response;
+  try {
+    response = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: safeHeaders,
+      body: file,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    throw new AnnotationGenerationError(
+      'Audio upload failed or exceeded 2 minutes. The AI has not started. Check your connection or try a smaller audio file.',
+      'UPLOAD_FAILED',
+    );
+  }
+  if (!response.ok) throw classifyStatus(response.status);
+  options.onProgress?.(100);
+}
+
 // Provider calls and prompt assembly run in the server function.
 async function requestPayload(audioFile: File | null, options: Record<string, unknown>, onPreview?: (text: string) => void): Promise<SwarmAnnotateResponse> {
   progress('Preparing audio upload');
@@ -37,22 +133,33 @@ async function requestPayload(audioFile: File | null, options: Record<string, un
   const type=audioFile?.type || (audioFile?.name.endsWith('.wav')?'audio/wav':'audio/mpeg');
   if(audioFile && audioFile.size > 3*1024*1024) {
     if(audioFile.size>100*1024*1024)throw new Error('Audio uploads currently support files up to 100 MB.');
-    const extension=audioFile.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g,'') || 'mp3';
-    const pathname = `audio/${crypto.randomUUID()}.${extension}`;
     progress('Requesting upload permission');
     let tokenResponse: Response;
     try {
-      tokenResponse = await fetch('/api/upload', {method:'POST', signal:AbortSignal.timeout(30000), headers:{'Content-Type':'application/json'}, body:JSON.stringify({type:'blob.generate-client-token',payload:{pathname,multipart:true,clientPayload:null}})});
+      tokenResponse = await fetch('/api/upload', {
+        method:'POST',
+        signal:AbortSignal.timeout(30000),
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({filename:audioFile.name,contentType:type,size:audioFile.size}),
+      });
     } catch { throw new Error('Upload permission request timed out or could not connect. The AI has not started. Check your connection and retry.'); }
     const tokenBody = await tokenResponse.json().catch(()=>({}));
-    if(!tokenResponse.ok || !tokenBody.clientToken) throw new Error(errorMessage(tokenBody.error, 'Could not authorize the audio upload. Sign in again and retry. The AI has not started.'));
+    if(!tokenResponse.ok || !tokenBody.uploadUrl || !tokenBody.path) {
+      throw new AnnotationGenerationError(
+        errorMessage(tokenBody.error, 'Could not authorize the audio upload. Sign in again and retry. The AI has not started.'),
+        typeof tokenBody.code === 'string' ? tokenBody.code : (tokenResponse.status === 429 || tokenResponse.status === 503 ? 'STORAGE_UNAVAILABLE' : undefined),
+      );
+    }
     progress('Uploading audio — 0%');
-    let blob;
-    try {
-      blob = await put(pathname,audioFile,{token:tokenBody.clientToken,abortSignal:AbortSignal.timeout(120000),access:'private',multipart:true,contentType:type,
-        onUploadProgress:({percentage})=>progress(percentage >= 100 ? 'Finalizing audio upload' : `Uploading audio — ${Math.floor(percentage)}%`)});
-    } catch { throw new Error('Audio upload failed or exceeded 2 minutes. The AI has not started. Check your connection or try a smaller audio file.'); }
-    audio={path:blob.pathname,type};
+    const uploadHeaders = tokenBody.headers && typeof tokenBody.headers === 'object'
+      ? tokenBody.headers as Record<string, string>
+      : { 'Content-Type': type };
+    await uploadAudioToPresignedUrl(tokenBody.uploadUrl, audioFile, uploadHeaders, {
+      timeoutMs: 120000,
+      expiresAt: typeof tokenBody.expiresAt === 'string' ? tokenBody.expiresAt : undefined,
+      onProgress: percentage => progress(percentage >= 100 ? 'Finalizing audio upload' : `Uploading audio — ${Math.floor(percentage)}%`),
+    });
+    audio={path:String(tokenBody.path),type};
   } else if (audioFile) {
   progress('Reading audio file');
   const data = await new Promise<string>((resolve, reject) => {

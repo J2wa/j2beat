@@ -12,6 +12,7 @@ import { MANUAL_MODE_PROMPT } from '../shared/manualMode.js';
 import { completeGlobalMatrix } from '../server/completeGlobalMatrix.js';
 import { finishGeneratedAnnotation } from '../shared/globalMatrix.js';
 import { completeLyricalEvocationInDraft } from '../server/lyricalEvocation.js';
+import { sendStorageError } from '../server/storageErrors.js';
 import { researchInstruction, researchSong } from '../server/songResearch.js';
 export const config = {maxDuration:180};
 async function handler(req:any,res:any) {
@@ -23,7 +24,10 @@ async function handler(req:any,res:any) {
    try {
      await resolveEnabledSwarmMode(swarmMode);
    } catch (error) {
-     if (error instanceof ModePolicyError) return res.status(error.status).json({error: error.message});
+     if (error instanceof ModePolicyError) {
+       if (error.storageUnavailable) return sendStorageError(res, error);
+       return res.status(error.status).json({error: error.message});
+     }
      throw error;
    }
  }
@@ -58,7 +62,10 @@ async function handler(req:any,res:any) {
  return res.status(200).json({...payload, draftId: draft.id});
  } catch(error) {
    if (claim) await releaseAnnotation(claim).catch(() => {});
-   if (error instanceof AnnotationDraftError) return res.status(error.status).json({code: error.code, error: error.message});
+   if (error instanceof AnnotationDraftError) {
+     if (error.storageUnavailable) return sendStorageError(res, error);
+     return res.status(error.status).json({code: error.code, error: error.message});
+   }
    if (error instanceof AnalysisError) return res.status(error.status).json({error: error.message});
    return res.status(502).json({error:'Writing failed. Your input sheet is unchanged. Please retry.'});
  }

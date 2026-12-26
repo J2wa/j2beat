@@ -53,10 +53,42 @@ export async function finalizeRun(params: {
   return data as FinalizeRunResult;
 }
 
+export class StorageFetchError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code?: string,
+    public readonly storageUnavailable = false,
+    public readonly retryAfterSeconds?: number,
+    public readonly recoveryRequired = false,
+  ) {
+    super(message);
+    this.name = 'StorageFetchError';
+  }
+}
+
 export async function fetchPendingAnnotation(signal?: AbortSignal): Promise<PendingAnnotation | null> {
   const response = await fetch('/api/runs?view=pending', { signal });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'Could not load the pending annotation.');
+  if (!response.ok) {
+    const retryHeader = Number(response.headers?.get?.('Retry-After'));
+    const retryAfterSeconds = Number.isFinite(data.retryAfterSeconds)
+      ? Number(data.retryAfterSeconds)
+      : Number.isFinite(retryHeader) && retryHeader > 0
+        ? retryHeader
+        : undefined;
+    const code = typeof data.code === 'string' ? data.code : undefined;
+    const storageUnavailable = response.status === 429 || response.status === 503 || data.storageUnavailable === true ||
+      Boolean(code && /^(?:STORAGE_|STATE_RECOVERY_REQUIRED|ANNOTATION_STORAGE)/.test(code));
+    throw new StorageFetchError(
+      typeof data.error === 'string' ? data.error : 'Could not load the pending annotation.',
+      response.status,
+      code,
+      storageUnavailable,
+      retryAfterSeconds,
+      data.recoveryRequired === true || code === 'STATE_RECOVERY_REQUIRED' || code === 'ANNOTATION_STORAGE_RECOVERY',
+    );
+  }
   return data.pending ?? null;
 }
 
