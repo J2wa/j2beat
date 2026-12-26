@@ -1,10 +1,12 @@
 import { GoogleGenAI } from '@google/genai';
 import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
 import { GEMINI_NEON_MODEL, normalizeStudioMode, normalizeSwarmMode } from '../shared/models.js';
-import { AdminGeminiKeyError, getAdminGeminiKey, getAdminGeminiKeySettings, updateAdminGeminiKeySettings } from '../server/adminGeminiKeys.js';
+import { AdminGeminiKeyError, getAdminGeminiKeyForStatus, getAdminGeminiKeySettings, updateAdminGeminiKeySettings } from '../server/adminGeminiKeys.js';
 import { geminiApiKeys, paidGeminiApiKey } from '../server/apiKeys.js';
 import { requireAdmin, requireSession, session } from '../server/auth.js';
 import { getPaidModelPolicy, ModePolicyError, setPaidModelPolicy, type PaidModelPolicy } from '../server/paidModelPolicy.js';
+import { resolveAudioBackend, resolveStateBackend } from '../server/storageConfig.js';
+import { sendStorageError } from '../server/storageErrors.js';
 import { isSupabaseConfigured } from '../server/supabase.js';
 
 function buildPaidModelStatus(
@@ -24,6 +26,16 @@ function buildPaidModelStatus(
           updatedBy: policy.updatedBy ?? null,
         }
       : {}),
+  };
+}
+
+function buildStorageStatus() {
+  const audioBackend = resolveAudioBackend();
+  const stateBackend = resolveStateBackend();
+  return {
+    state: stateBackend === 'unconfigured' ? 'unavailable' : audioBackend === 'unconfigured' ? 'degraded' : 'ok',
+    audioBackend,
+    stateBackend,
   };
 }
 
@@ -73,7 +85,10 @@ async function handleAdminGeminiKeys(req: any, res: any) {
     }
     return res.status(400).json({ error: 'Choose a key or provide a new Gemini key to save.' });
   } catch (error) {
-    if (error instanceof AdminGeminiKeyError) return res.status(error.status).json({ error: error.message });
+    if (error instanceof AdminGeminiKeyError) {
+      if (error.storageUnavailable) return sendStorageError(res, error);
+      return res.status(error.status).json({ error: error.message });
+    }
     throw error;
   }
 }
@@ -89,7 +104,7 @@ export default async function handler(req: any, res: any) {
     const current = session(req);
     const isAdmin = current?.role === 'admin';
     try {
-      const [policy, selected] = await Promise.all([getPaidModelPolicy(), getAdminGeminiKey(req)]);
+      const [policy, selected] = await Promise.all([getPaidModelPolicy(), getAdminGeminiKeyForStatus(req)]);
       return res.status(200).json({
         ready: Boolean(selected) || gemini || openrouter,
         providers: { gemini: Boolean(selected) || gemini, openrouter },
@@ -97,10 +112,19 @@ export default async function handler(req: any, res: any) {
         role: current?.role || 'user',
         supabaseConfigured: isSupabaseConfigured(),
         paidModel: buildPaidModelStatus(isAdmin, policy, selected?.neon),
+        storage: buildStorageStatus(),
       });
     } catch (error) {
-      if (error instanceof AdminGeminiKeyError) return res.status(error.status).json({ error: error.message });
-      return res.status(503).json({ error: 'Could not load the Studio mode settings. Try again shortly.' });
+      if (error instanceof AdminGeminiKeyError || error instanceof ModePolicyError) {
+        if (error.storageUnavailable) return sendStorageError(res, error);
+        return res.status(error.status).json({ error: error.message });
+      }
+      return sendStorageError(res, {
+        status: 503,
+        code: 'STORAGE_UNAVAILABLE',
+        retryAfterSeconds: 60,
+        message: 'Could not load the Studio mode settings. Try again shortly.',
+      });
     }
   }
 
@@ -120,14 +144,21 @@ export default async function handler(req: any, res: any) {
         modeAvailability: modeId ? { id: modeId, enabled: modeAvailability.enabled } : undefined,
         updatedBy: admin.name,
       });
-      const selected = await getAdminGeminiKey(req).catch(() => undefined);
+      const selected = await getAdminGeminiKeyForStatus(req).catch(() => undefined);
       return res.status(200).json({
         paidModel: buildPaidModelStatus(true, updated, selected?.neon),
+        storage: buildStorageStatus(),
       });
     } catch (error) {
-      if (error instanceof ModePolicyError) return res.status(error.status).json({ error: error.message });
-      return res.status(503).json({
-        error: 'Could not save the Studio mode settings. Try again shortly.',
+      if (error instanceof ModePolicyError) {
+        if (error.storageUnavailable) return sendStorageError(res, error);
+        return res.status(error.status).json({ error: error.message });
+      }
+      return sendStorageError(res, {
+        status: 503,
+        code: 'STORAGE_UNAVAILABLE',
+        retryAfterSeconds: 60,
+        message: 'Could not save the Studio mode settings. Try again shortly.',
       });
     }
   }

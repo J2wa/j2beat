@@ -1,6 +1,6 @@
 """Single-track spotDL import. Audio is persisted privately, never in a response body."""
 from http.server import BaseHTTPRequestHandler
-import base64, hashlib, hmac, json, math, os, re, subprocess, sys, tempfile, time, uuid, queue, threading
+import base64, datetime, hashlib, hmac, json, math, os, re, subprocess, sys, tempfile, time, uuid, queue, threading
 from pathlib import Path
 from urllib.parse import urlparse, quote
 
@@ -311,6 +311,113 @@ def run_download(command, folder, env, notify):
     return subprocess.CompletedProcess(command,process.returncode,b''.join(output),b'')
 
 
+def r2_config():
+    bucket = os.environ.get('R2_BUCKET_NAME', '').strip()
+    access_key = os.environ.get('R2_ACCESS_KEY_ID', '').strip()
+    secret_key = os.environ.get('R2_SECRET_ACCESS_KEY', '').strip()
+    raw_endpoint = os.environ.get('R2_ENDPOINT', '').strip()
+    account_id = os.environ.get('R2_ACCOUNT_ID', '').strip()
+    endpoint = (raw_endpoint or (f'https://{account_id}.r2.cloudflarestorage.com' if account_id else '')).rstrip('/')
+    if not endpoint or not bucket or not access_key or not secret_key:
+        return None
+    parsed = urlparse(endpoint)
+    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+        return None
+    raw_prefix = os.environ.get('R2_KEY_PREFIX')
+    prefix = ('aces-music/' if raw_prefix is None else raw_prefix).strip()
+    if prefix:
+        if prefix.startswith('/') or '..' in prefix or '\\' in prefix:
+            raise ValueError('Invalid R2_KEY_PREFIX.')
+        if not prefix.endswith('/'):
+            prefix += '/'
+    return {
+        'endpoint': endpoint,
+        'bucket': bucket,
+        'access_key': access_key,
+        'secret_key': secret_key,
+        'prefix': prefix,
+    }
+
+
+def r2_configured():
+    try:
+        return r2_config() is not None
+    except ValueError:
+        return False
+
+
+def r2_object_key(logical_path, prefix=None):
+    if not logical_path or logical_path.startswith('/') or '..' in logical_path or '\\' in logical_path:
+        raise ValueError('Invalid audio storage path.')
+    if prefix is None:
+        cfg = r2_config()
+        prefix = cfg['prefix'] if cfg else 'aces-music/'
+    return f'{prefix}{logical_path}'
+
+
+def _hmac_sha256(key, msg):
+    return hmac.new(key, msg.encode('utf-8'), hashlib.sha256).digest()
+
+
+def _r2_sign_put(cfg, key, content_type, content_length, payload_sha256, now=None):
+    ts = now or datetime.datetime.now(datetime.timezone.utc)
+    amz_date = ts.strftime('%Y%m%dT%H%M%SZ')
+    date_stamp = amz_date[:8]
+    endpoint_parsed = urlparse(cfg['endpoint'])
+    base_path = endpoint_parsed.path.rstrip('/')
+    encoded_key = '/'.join(quote(part, safe='-_.~') for part in key.split('/'))
+    canonical_uri = f"{base_path}/{quote(cfg['bucket'], safe='-_.~')}/{encoded_key}"
+    url = f"{endpoint_parsed.scheme}://{endpoint_parsed.netloc}{canonical_uri}"
+    host = endpoint_parsed.netloc
+    canonical_headers = (
+        f'content-length:{content_length}\n'
+        f'content-type:{content_type}\n'
+        f'host:{host}\n'
+        f'x-amz-content-sha256:{payload_sha256}\n'
+        f'x-amz-date:{amz_date}\n'
+    )
+    signed_headers = 'content-length;content-type;host;x-amz-content-sha256;x-amz-date'
+    canonical_request = '\n'.join(['PUT', canonical_uri, '', canonical_headers, signed_headers, payload_sha256])
+    credential_scope = f'{date_stamp}/auto/s3/aws4_request'
+    string_to_sign = '\n'.join([
+        'AWS4-HMAC-SHA256',
+        amz_date,
+        credential_scope,
+        hashlib.sha256(canonical_request.encode('utf-8')).hexdigest(),
+    ])
+    k_date = _hmac_sha256(('AWS4' + cfg['secret_key']).encode('utf-8'), date_stamp)
+    k_region = _hmac_sha256(k_date, 'auto')
+    k_service = _hmac_sha256(k_region, 's3')
+    k_signing = _hmac_sha256(k_service, 'aws4_request')
+    signature = hmac.new(k_signing, string_to_sign.encode('utf-8'), hashlib.sha256).hexdigest()
+    headers = {
+        'Content-Type': content_type,
+        'Content-Length': str(content_length),
+        'x-amz-date': amz_date,
+        'x-amz-content-sha256': payload_sha256,
+        'Authorization': f"AWS4-HMAC-SHA256 Credential={cfg['access_key']}/{credential_scope}, SignedHeaders={signed_headers}, Signature={signature}",
+    }
+    return url, headers
+
+
+def r2_put_file(requests_mod, logical_path, audio_path, content_type='audio/mpeg'):
+    cfg = r2_config()
+    if not cfg:
+        return None
+    hasher = hashlib.sha256()
+    with audio_path.open('rb') as stream:
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                break
+            hasher.update(chunk)
+    size = audio_path.stat().st_size
+    key = r2_object_key(logical_path, cfg['prefix'])
+    url, headers = _r2_sign_put(cfg, key, content_type, size, hasher.hexdigest())
+    with audio_path.open('rb') as body:
+        return requests_mod.put(url, data=body, headers=headers, timeout=45)
+
+
 class handler(BaseHTTPRequestHandler):
     def reply(self, status, data):
         if getattr(self,'streaming',False):
@@ -322,12 +429,12 @@ class handler(BaseHTTPRequestHandler):
         self.wfile.write((json.dumps(data)+'\n').encode()); self.wfile.flush()
 
     def do_POST(self):
-        auth_status, _ = verify_session(self.headers)
+        auth_status, current_user = verify_session(self.headers)
         if auth_status == 'invalid_origin':
             return self.reply(403, {'error': 'Request origin is not allowed.'})
         if auth_status == 'expired':
             return self.reply(401, {'error': 'Your session has expired. Please sign in again to import music.'})
-        if auth_status != 'valid':
+        if auth_status != 'valid' or not current_user:
             return self.reply(401, {'error': 'Please sign in to import music.'})
         try:
             length = int(self.headers.get('Content-Length','0'))
@@ -357,13 +464,37 @@ class handler(BaseHTTPRequestHandler):
                 audio = files[0]
                 if not 0 < audio.stat().st_size <= 100*1024*1024: return self.reply(413, {'error':'Imported audio exceeds 100 MB.'})
                 notify({'stage':'Saving private audio','percent':None})
-                path = 'music/'+str(uuid.uuid4())+'.mp3'
-                token = os.environ.get('BLOB_READ_WRITE_TOKEN') or os.environ.get('VERCEL_OIDC_TOKEN')
-                if not token: return self.reply(503, {'error':'Private audio storage is not configured.'})
-                headers = {'Authorization':'Bearer '+token,'x-api-version':'13','x-vercel-blob-store-id':os.environ.get('BLOB_STORE_ID','store_PntqkokZ1AMhBkcC'),'x-vercel-blob-access':'private','x-content-type':'audio/mpeg','x-add-random-suffix':'0','Content-Type':'audio/mpeg'}
-                with audio.open('rb') as body:
-                    response = requests.put('https://vercel.com/api/blob/?pathname='+quote(path,safe=''),data=body,headers=headers,timeout=45)
-                if not response.ok: return self.reply(502, {'error':'The download completed but private storage failed. Please retry.'})
+                account_hash = hashlib.sha256(current_user['name'].encode('utf-8')).hexdigest()[:32]
+                path = f'music/{account_hash}/{uuid.uuid4()}.mp3'
+                backend = os.environ.get('ACES_AUDIO_BACKEND', 'auto').strip().lower()
+                use_r2 = backend == 'r2' or (backend == 'auto' and r2_configured())
+                use_blob = backend == 'blob' or (backend == 'auto' and not use_r2 and os.environ.get('ACES_LEGACY_BLOB_FALLBACK') == 'true')
+                if use_r2:
+                    if not r2_configured():
+                        return self.reply(503, {'code':'STORAGE_UNAVAILABLE','storageUnavailable':True,'error':'Private audio storage is not configured.'})
+                    response = r2_put_file(requests, path, audio, 'audio/mpeg')
+                elif use_blob:
+                    token = os.environ.get('BLOB_READ_WRITE_TOKEN') or os.environ.get('VERCEL_OIDC_TOKEN')
+                    if not token:
+                        return self.reply(503, {'code':'STORAGE_UNAVAILABLE','storageUnavailable':True,'error':'Private audio storage is not configured.'})
+                    headers = {'Authorization':'Bearer '+token,'x-api-version':'13','x-vercel-blob-store-id':os.environ.get('BLOB_STORE_ID','store_PntqkokZ1AMhBkcC'),'x-vercel-blob-access':'private','x-content-type':'audio/mpeg','x-add-random-suffix':'0','Content-Type':'audio/mpeg'}
+                    with audio.open('rb') as body:
+                        response = requests.put('https://vercel.com/api/blob/?pathname='+quote(path,safe=''),data=body,headers=headers,timeout=45)
+                else:
+                    return self.reply(503, {'code':'STORAGE_UNAVAILABLE','storageUnavailable':True,'error':'Private audio storage is not configured.'})
+                if not response or not response.ok:
+                    status_code = getattr(response, 'status_code', 502)
+                    if status_code in (402, 429, 503):
+                        return self.reply(
+                            429 if status_code == 429 else 503,
+                            {
+                                'code': 'STORAGE_RATE_LIMITED' if status_code == 429 else 'STORAGE_SUSPENDED' if status_code == 402 else 'STORAGE_UNAVAILABLE',
+                                'storageUnavailable': True,
+                                'retryAfterSeconds': 120 if status_code == 429 else 300 if status_code == 402 else 60,
+                                'error': 'Private audio storage is temporarily unavailable. Please wait before retrying.',
+                            },
+                        )
+                    return self.reply(502, {'error':'The download completed but private storage failed. Please retry.'})
                 return self.reply(200, {'path':path,'name':audio.name,'sourceUrl':canonical,'source':'spotDL / matched YouTube recording'})
         except CookieConfigurationError as error: self.reply(503, {'code':'IMPORT_COOKIE_CONFIG','error':str(error)})
         except subprocess.TimeoutExpired: self.reply(504, {'error':'Music import timed out. Try again or upload your audio file.'})

@@ -6,11 +6,15 @@ import { beginAnnotation } from '../server/annotationDraft.ts';
 import { sessionCookie } from '../server/auth.ts';
 import { setSupabaseClientForTests } from '../server/supabase.ts';
 
+import { resetBlobCircuitForTests } from '../server/blobCircuitBreaker.ts';
+
 process.env.USER_PASSWORD = 'test-finalization-recovery';
 delete process.env.GEMINI_API_KEY;
 process.env.VERCEL_ENV = 'production';
+process.env.ACES_STATE_BACKEND = 'blob';
 process.env.BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_teststore_fake';
 process.env.VERCEL_BLOB_API_URL = 'https://blob-api.test';
+resetBlobCircuitForTests();
 
 const account = 'Test annotator';
 const draft = { id: randomUUID(), runId: randomUUID(), trackName: 'Song.wav', duration: 30, text: 'Draft annotation' };

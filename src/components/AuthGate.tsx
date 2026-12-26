@@ -33,25 +33,42 @@ export default function AuthGate() {
   const [visible, setVisible] = useState(false);
   const [error, setError] = useState('');
 
-  const check = async () => {
-    try {
-      const r = await fetch('/api/auth');
-      if (!r.ok) throw Error('Unable to check your session. Please retry.');
-      const data = await r.json();
-      setUser(data.user);
-      setRole(data.role === 'admin' ? 'admin' : 'user');
-      if (!data.configured) {
-        setError('Sign-in is not configured. Ask the owner to set USER_PASSWORD in Vercel and redeploy.');
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to connect.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    void check();
+    let active = true;
+    let inFlight: Promise<void> | null = null;
+    let lastCheckedAt = 0;
+
+    const runCheck = (force = false) => {
+      if (!active) return Promise.resolve();
+      if (!force && (document.hidden || navigator.onLine === false)) return Promise.resolve();
+      if (!force && lastCheckedAt > 0 && Date.now() - lastCheckedAt < 60_000) return Promise.resolve();
+      if (inFlight) return inFlight;
+
+      const task = (async () => {
+        try {
+          const r = await fetch('/api/auth');
+          if (!r.ok) throw Error('Unable to check your session. Please retry.');
+          const data = await r.json();
+          if (!active) return;
+          lastCheckedAt = Date.now();
+          setUser(data.user);
+          setRole(data.role === 'admin' ? 'admin' : 'user');
+          if (!data.configured) {
+            setError('Sign-in is not configured. Ask the owner to set USER_PASSWORD in Vercel and redeploy.');
+          }
+        } catch (e) {
+          if (active) setError(e instanceof Error ? e.message : 'Unable to connect.');
+        } finally {
+          if (active) setLoading(false);
+          if (inFlight === task) inFlight = null;
+        }
+      })();
+      inFlight = task;
+      return task;
+    };
+
+    void runCheck(true);
+
     const logout = async () => {
       try {
         const r = await fetch('/api/auth', { method: 'DELETE' });
@@ -64,16 +81,72 @@ export default function AuthGate() {
         window.alert('Could not sign out. Please retry.');
       }
     };
-    const focus = () => void check();
     window.addEventListener('aces-signout', logout);
-    window.addEventListener('focus', focus);
-    const timer = window.setInterval(check, 60000);
     return () => {
+      active = false;
       window.removeEventListener('aces-signout', logout);
-      window.removeEventListener('focus', focus);
-      clearInterval(timer);
     };
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    let timer: number | undefined;
+    let inFlight = false;
+    let lastCheckedAt = Date.now();
+
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+
+    const schedule = (delayMs = 300_000) => {
+      clearTimer();
+      if (!active || document.hidden || navigator.onLine === false) return;
+      timer = window.setTimeout(() => {
+        void recheck(false);
+      }, delayMs);
+    };
+
+    const recheck = async (fromEvent: boolean) => {
+      if (!active || inFlight || document.hidden || navigator.onLine === false) return;
+      if (fromEvent && Date.now() - lastCheckedAt < 60_000) return;
+      inFlight = true;
+      try {
+        const r = await fetch('/api/auth');
+        if (!r.ok) return;
+        const data = await r.json();
+        if (!active) return;
+        lastCheckedAt = Date.now();
+        setUser(data.user);
+        setRole(data.role === 'admin' ? 'admin' : 'user');
+      } catch {
+        // Keep current session UI when offline/transient error occurs.
+      } finally {
+        inFlight = false;
+        schedule(300_000);
+      }
+    };
+
+    const onVisibilityOrOnline = () => {
+      if (document.hidden || navigator.onLine === false) clearTimer();
+      else void recheck(true);
+    };
+
+    schedule(300_000);
+    document.addEventListener('visibilitychange', onVisibilityOrOnline);
+    window.addEventListener('online', onVisibilityOrOnline);
+    window.addEventListener('offline', onVisibilityOrOnline);
+    return () => {
+      active = false;
+      clearTimer();
+      document.removeEventListener('visibilitychange', onVisibilityOrOnline);
+      window.removeEventListener('online', onVisibilityOrOnline);
+      window.removeEventListener('offline', onVisibilityOrOnline);
+    };
+  }, [user]);
 
   async function login(e: FormEvent) {
     e.preventDefault();

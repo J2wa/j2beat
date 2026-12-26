@@ -91,6 +91,7 @@ function callNodeRequireSession(headers: Record<string, string>) {
 function callPythonSpotify(env: EnvVars, headers: Record<string, string>): PythonCheckResult {
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
+    ACES_AUDIO_BACKEND: 'blob',
     BLOB_READ_WRITE_TOKEN: 'test-blob',
     USER_PASSWORD: env.USER_PASSWORD ?? '',
     ADMIN_PASSWORD: env.ADMIN_PASSWORD ?? '',

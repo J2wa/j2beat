@@ -21,7 +21,6 @@ const file=new URL('../api/annotate.ts',import.meta.url);
 const source=readFileSync(file,'utf8')
  .replace("import { annotateAudio, refineAnnotation } from '../server/annotation.js';",'const {annotateAudio,refineAnnotation}=globalThis.settingsMock;')
  .replace("import { suggestGlobalMusic, suggestMusic } from '../server/musicSuggestions.js';",'const {suggestGlobalMusic}=globalThis.settingsMock; const suggestMusic=()=>{throw Error("Unexpected segment request")};')
- .replace("import { get, del } from '@vercel/blob';",'const get=()=>{throw Error("Unexpected upload")}; const del=async()=>{};')
  .replace(/from '(\.\.\/[^']+)\.js'/g,(_,path)=>'from '+JSON.stringify(new URL(path+'.ts',file).href));
 const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
 const {default:handler}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));

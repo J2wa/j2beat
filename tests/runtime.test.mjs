@@ -28,10 +28,15 @@ try {
   }
   const endpoints = [
     join(root, 'api/annotate.js'),
+    join(root, 'api/audio.js'),
+    join(root, 'api/expire-imports.js'),
     join(root, 'api/humanize.js'),
+    join(root, 'api/manual.js'),
+    join(root, 'api/optimize.js'),
     join(root, 'api/refine-segment.js'),
     join(root, 'api/runs.js'),
-    join(root, 'api/optimize.js'),
+    join(root, 'api/status.js'),
+    join(root, 'api/upload.js'),
   ];
   const check = spawnSync(process.execPath, ['--input-type=module', '-e',
     "for (const path of "+JSON.stringify(endpoints)+") { const {default: handler} = await import(path); if(typeof handler !== 'function') throw Error('Missing API handler: ' + path); }"],

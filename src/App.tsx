@@ -67,9 +67,11 @@ import {
   finalizeRun,
   logRevision,
   refineSegmentAudio,
+  StorageFetchError,
   toggleGoldStatus,
   type FinalizeRunResult,
 } from "./services/swarmService";
+import { createAdaptivePoller, isStorageFailure } from "./utils/adaptivePolling";
 import { sliceAudioBufferToWavBase64 } from "./utils/audioSlice";
 
 
@@ -247,15 +249,56 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   const [teamLibrary, setTeamLibrary] = useState<LibraryRunSummary[]>([]);
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'gold'>('all');
   const [batchExport, setBatchExport] = useState<OpenOptions | null>(null);
-  const statusRequest = useRef<AbortController | null>(null);
+  const [storageNotice, setStorageNotice] = useState<{
+    unavailable: boolean;
+    code?: string;
+    message?: string;
+    retryAt?: number;
+    recoveryRequired?: boolean;
+  } | null>(null);
+  const signedOutRef = useRef(false);
+  const statusPollerRef = useRef<ReturnType<typeof createAdaptivePoller> | null>(null);
   const loadStatus = useCallback(() => {
-    statusRequest.current?.abort();
-    const request = new AbortController();
-    statusRequest.current = request;
-    fetch('/api/status', { signal: request.signal })
-      .then(r => (r.ok ? r.json() : Promise.reject()))
-      .then(data => {
-        if (request.signal.aborted) return;
+    void statusPollerRef.current?.trigger('mutation');
+  }, []);
+  useEffect(() => {
+    signedOutRef.current = false;
+    const poller = createAdaptivePoller({
+      baseIntervalMs: 300_000,
+      minIntervalMs: 60_000,
+      initialBackoffMs: 30_000,
+      maxBackoffMs: 900_000,
+      isEnabled: () => !signedOutRef.current,
+      onUnauthorized: () => {
+        signedOutRef.current = true;
+      },
+      fetcher: async (signal) => {
+        const r = await fetch('/api/status', { signal });
+        if (r.status === 401) return { unauthorized: true };
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          if (isStorageFailure(r.status, data)) {
+            const retryHeader = Number(r.headers?.get?.('Retry-After'));
+            const backoffSeconds = Number.isFinite(data.retryAfterSeconds)
+              ? Number(data.retryAfterSeconds)
+              : Number.isFinite(retryHeader) && retryHeader > 0
+                ? retryHeader
+                : undefined;
+            const code = typeof data.code === 'string' ? data.code : undefined;
+            setStorageNotice({
+              unavailable: true,
+              code,
+              message: typeof data.error === 'string'
+                ? data.error
+                : 'Cloud storage is temporarily unavailable. Local audio playback and saved annotations remain available.',
+              retryAt: backoffSeconds ? Date.now() + backoffSeconds * 1000 : undefined,
+              recoveryRequired: data.recoveryRequired === true || code === 'STATE_RECOVERY_REQUIRED',
+            });
+            return { storageUnavailable: true, backoffSeconds };
+          }
+          setServiceReady(false);
+          return { transientError: true };
+        }
         setServiceReady(Boolean(data.ready));
         setSupabaseEnabled(Boolean(data.supabaseConfigured));
         if (data.role === 'admin' || data.role === 'user') setSessionRole(data.role);
@@ -263,21 +306,51 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
           const next: PaidModelPolicyStatus = data.paidModel;
           setPaidModelStatus(previous => (previous?.updatedAt ?? '') > (next.updatedAt ?? '') ? previous : next);
         }
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setServiceReady(false);
-      });
-  }, []);
-  useEffect(() => {
-    loadStatus();
-    window.addEventListener('focus', loadStatus);
-    const timer = window.setInterval(loadStatus, 60000);
-    return () => {
-      statusRequest.current?.abort();
-      window.removeEventListener('focus', loadStatus);
-      window.clearInterval(timer);
+        if (data.storage?.state === 'unavailable') {
+          setStorageNotice({
+            unavailable: true,
+            code: 'STORAGE_UNAVAILABLE',
+            message: 'Cloud state storage is not configured. Local playback and saved annotations remain available.',
+          });
+        } else if (data.storage?.state === 'degraded' && data.storage?.audioBackend === 'unconfigured') {
+          setStorageNotice({
+            unavailable: true,
+            code: 'STORAGE_UNAVAILABLE',
+            message: 'Cloud audio uploads are temporarily unavailable until private audio storage is configured. Local playback and completed annotations remain available.',
+          });
+        } else {
+          setStorageNotice(null);
+        }
+        return 'ok';
+      },
+      onStateChange: (state) => {
+        if (state.nextRetryAt) {
+          setStorageNotice(previous => previous?.unavailable ? { ...previous, retryAt: state.nextRetryAt ?? undefined } : previous);
+        }
+      },
+    });
+    statusPollerRef.current = poller;
+    void poller.trigger('mount');
+    const onVisibility = () => poller.handleVisibilityOrOnline('visibility');
+    const onOnline = () => poller.handleVisibilityOrOnline('online');
+    const onOffline = () => poller.pause();
+    const onSignout = () => {
+      signedOutRef.current = true;
+      poller.pause();
     };
-  }, [loadStatus]);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('aces-signout', onSignout);
+    return () => {
+      statusPollerRef.current = null;
+      poller.stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('aces-signout', onSignout);
+    };
+  }, []);
   useEffect(() => {
     if (view !== 'archive' || !supabaseEnabled) return;
     let active = true;
@@ -343,30 +416,84 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   const [pendingAnnotation, setPendingAnnotation] = useState<PendingAnnotation | null>(null);
   const [finalizePrompt, setFinalizePrompt] = useState(false);
   const [finalizeError, setFinalizeError] = useState<string | null>(null);
-  const pendingRequest = useRef<AbortController | null>(null);
+  const pendingPollerRef = useRef<ReturnType<typeof createAdaptivePoller> | null>(null);
+  const pendingValueRef = useRef<PendingAnnotation | null>(null);
   const rememberPending = useCallback((pending: PendingAnnotation | null) => {
-    pendingRequest.current?.abort();
+    pendingValueRef.current = pending;
     setPendingAnnotation(pending);
   }, []);
   const refreshPending = useCallback(async () => {
-    pendingRequest.current?.abort();
-    const request = new AbortController();
-    pendingRequest.current = request;
-    const pending = await fetchPendingAnnotation(request.signal);
-    if (!request.signal.aborted) setPendingAnnotation(pending);
-    return pending;
+    const poller = pendingPollerRef.current;
+    if (!poller) return pendingValueRef.current;
+    await poller.trigger('mutation');
+    return pendingValueRef.current;
   }, []);
   useEffect(() => {
-    const checkPending = () => void refreshPending().catch(() => {});
-    checkPending();
-    window.addEventListener('focus', checkPending);
-    return () => {
-      pendingRequest.current?.abort();
-      window.removeEventListener('focus', checkPending);
+    const poller = createAdaptivePoller({
+      baseIntervalMs: 0,
+      minIntervalMs: 30_000,
+      initialBackoffMs: 30_000,
+      maxBackoffMs: 900_000,
+      isEnabled: () => !signedOutRef.current,
+      onUnauthorized: () => {
+        signedOutRef.current = true;
+      },
+      fetcher: async (signal) => {
+        try {
+          const pending = await fetchPendingAnnotation(signal);
+          if (signal.aborted) return 'ok';
+          pendingValueRef.current = pending;
+          setPendingAnnotation(pending);
+          return 'ok';
+        } catch (error) {
+          if (signal.aborted) return { transientError: true };
+          if (error instanceof StorageFetchError) {
+            if (error.status === 401) return { unauthorized: true };
+            if (error.storageUnavailable) {
+              setStorageNotice(previous => ({
+                unavailable: true,
+                code: error.code ?? previous?.code ?? 'STORAGE_UNAVAILABLE',
+                message: error.message || previous?.message || 'Cloud storage is temporarily unavailable. Pending drafts are preserved.',
+                retryAt: error.retryAfterSeconds ? Date.now() + error.retryAfterSeconds * 1000 : previous?.retryAt,
+                recoveryRequired: error.recoveryRequired || previous?.recoveryRequired,
+              }));
+              return { storageUnavailable: true, backoffSeconds: error.retryAfterSeconds };
+            }
+          }
+          // Never discard an existing pendingAnnotation on a failed fetch.
+          return { transientError: true };
+        }
+      },
+    });
+    pendingPollerRef.current = poller;
+    void poller.trigger('mount');
+    const onVisibility = () => poller.handleVisibilityOrOnline('visibility');
+    const onOnline = () => poller.handleVisibilityOrOnline('online');
+    const onOffline = () => poller.pause();
+    const onSignout = () => {
+      signedOutRef.current = true;
+      poller.pause();
     };
-  }, [refreshPending]);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('aces-signout', onSignout);
+    return () => {
+      pendingPollerRef.current = null;
+      poller.stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('aces-signout', onSignout);
+    };
+  }, []);
   const [splitMarkers, setSplitMarkers] = useState<number[]>([]);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  useEffect(() => {
+    return () => {
+      if (audioUrl?.startsWith('blob:')) URL.revokeObjectURL(audioUrl);
+    };
+  }, [audioUrl]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isHumanizing, setIsHumanizing] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -859,6 +986,18 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
           ? `Draft recovered. ${err.message.split(' Retry the same track')[0]} Review the draft before finalizing.`
           : 'Draft recovered. Processing stopped before all checks finished. Review the draft before finalizing.');
       } else {
+        if (
+          err instanceof AnnotationGenerationError &&
+          err.code &&
+          /^(?:STORAGE_|STATE_RECOVERY_REQUIRED|ANNOTATION_STORAGE)/.test(err.code)
+        ) {
+          setStorageNotice({
+            unavailable: true,
+            code: err.code,
+            message: err.message,
+            recoveryRequired: err.code === 'STATE_RECOVERY_REQUIRED' || err.code === 'ANNOTATION_STORAGE_RECOVERY',
+          });
+        }
         setError(err instanceof Error ? err.message : "Analysis failed. Please try again.");
       }
     } finally {
@@ -870,7 +1009,29 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   const loadStoredAudio = async (path:string,name:string) => {
     const response=await fetch('/api/audio?path='+encodeURIComponent(path));
     if (response.status === 410 || response.status === 404) throw new Error('This imported audio is no longer available. Import the track again.');
-    if (!response.ok) throw new Error('Could not load the saved audio.');
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      if (isStorageFailure(response.status, data)) {
+        const retryHeader = Number(response.headers?.get?.('Retry-After'));
+        const retryAfterSeconds = Number.isFinite(data.retryAfterSeconds)
+          ? Number(data.retryAfterSeconds)
+          : Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : undefined;
+        setStorageNotice({
+          unavailable: true,
+          code: typeof data.code === 'string' ? data.code : 'STORAGE_UNAVAILABLE',
+          message: typeof data.error === 'string' ? data.error : 'Remote audio storage is temporarily unavailable. Completed annotations remain viewable.',
+          retryAt: retryAfterSeconds ? Date.now() + retryAfterSeconds * 1000 : undefined,
+        });
+        throw new StorageFetchError(
+          typeof data.error === 'string' ? data.error : 'Remote audio storage is temporarily unavailable.',
+          response.status,
+          typeof data.code === 'string' ? data.code : 'STORAGE_UNAVAILABLE',
+          true,
+          retryAfterSeconds,
+        );
+      }
+      throw new Error(typeof data.error === 'string' ? data.error : 'Could not load the saved audio.');
+    }
     const expiresAt = Date.parse(response.headers.get('X-Audio-Expires-At') ?? '');
     return { file: new File([await response.blob()], name, { type: 'audio/mpeg' }), expiresAt: Number.isFinite(expiresAt) ? expiresAt : undefined };
   };
@@ -924,11 +1085,22 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     setFinalizedResult(null);
     setFinalizedText(null);
     setIsEditing(false);
+    let audioLoadError: string | null = null;
     try {
       if (item.audioPath) {
-        const audio = await loadStoredAudio(item.audioPath, item.name);
-        handleFileSelection(audio.file);
-        importedSource.current = { path: item.audioPath, sourceUrl: item.sourceUrl || '', expiresAt: audio.expiresAt };
+        try {
+          const audio = await loadStoredAudio(item.audioPath, item.name);
+          handleFileSelection(audio.file);
+          importedSource.current = { path: item.audioPath, sourceUrl: item.sourceUrl || '', expiresAt: audio.expiresAt };
+        } catch (audioErr) {
+          if (item.text === IMPORTED_TRACK_NOTE) throw audioErr;
+          audioRef.current?.pause();
+          setFile(null);
+          setAudioUrl(null);
+          importedSource.current = null;
+          setDuration(item.duration || 0);
+          audioLoadError = 'Remote audio attachment is currently unavailable. Opened the saved annotation for reading and editing.';
+        }
       }
       else {audioRef.current?.pause();setFile(null);setAudioUrl(null);importedSource.current=null;setDuration(item.duration||0);setSections([]);}
       currentArchiveId.current = item.id;
@@ -946,7 +1118,8 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         setRevisionHistory([{ id: `rev-${Date.now()}-loaded`, label: 'Loaded draft', timestamp: Date.now(), text: item.text }]);
         parseSections(item.text);
       }
-      setView('workspace');setError(null);
+      setView('workspace');
+      setError(audioLoadError);
     }catch(error){setError(error instanceof Error?error.message:'Could not open saved audio.');}
   };
 
@@ -2081,7 +2254,28 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
           </div>
         )}
       </div>
-      {view === 'workspace' && serviceReady === false && !activeMode?.requiresNeonKey && <p className="service-notice">Standard analysis is unavailable. Ask the project owner to check the studio analysis service.</p>}
+      {storageNotice?.unavailable && (
+        <div role="status" className="service-notice service-notice--storage">
+          <p>
+            <strong>Storage unavailable.</strong>{' '}
+            {storageNotice.message || 'Cloud storage is temporarily unavailable.'}{' '}
+            Local audio playback, waveform review, editing, and saved annotations remain available.
+            {storageNotice.retryAt && storageNotice.retryAt > Date.now()
+              ? ` Next automatic check at ${new Date(storageNotice.retryAt).toLocaleTimeString()}.`
+              : ''}
+          </p>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              void statusPollerRef.current?.trigger('mutation');
+              void pendingPollerRef.current?.trigger('mutation');
+            }}
+          >
+            Retry now
+          </Button>
+        </div>
+      )}
+      {view === 'workspace' && serviceReady === false && !activeMode?.requiresNeonKey && !storageNotice?.unavailable && <p className="service-notice">Standard analysis is unavailable. Ask the project owner to check the studio analysis service.</p>}
       {error && (view !== 'workspace' || manualMode) && <div role="alert" className="error-notice">{error}</div>}
       {view === "guidelines" && <AnnotationGuidelines onOpenStudio={() => setView("workspace")} />}
       {view === 'archive' && <SectionContainer className="document-view"><RunHistory admin={isAdmin} onExport={account => setBatchExport({ filters:account ? { accounts:[account] } : {} })} />{isAdmin && <ExportManagement refresh={batchExport === null} open={seed => setBatchExport(seed ?? {})} />}<h2>Saved annotations</h2><p>Annotations are saved in this browser. Unannotated imports expire after 24 hours. Successful analysis removes the stored audio and keeps the annotation.</p>

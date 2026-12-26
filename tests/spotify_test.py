@@ -5,7 +5,19 @@ spec=importlib.util.spec_from_file_location('spotify',Path(__file__).parents[1]/
 module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
 class ImportTests(unittest.TestCase):
  def setUp(self):
-  self.env=patch.dict(os.environ,{'USER_PASSWORD':'test-password','ADMIN_PASSWORD':'','MUSIC_EXPORT_ACCOUNT_PASSWORD_HASHES':'','BLOB_READ_WRITE_TOKEN':'test-blob'});self.env.start()
+  self.env=patch.dict(os.environ,{
+   'USER_PASSWORD':'test-password',
+   'ADMIN_PASSWORD':'',
+   'MUSIC_EXPORT_ACCOUNT_PASSWORD_HASHES':'',
+   'ACES_AUDIO_BACKEND':'auto',
+   'ACES_LEGACY_BLOB_FALLBACK':'false',
+   'R2_ACCOUNT_ID':'acct-test',
+   'R2_BUCKET_NAME':'aces-music-private',
+   'R2_ACCESS_KEY_ID':'ak-secret-test',
+   'R2_SECRET_ACCESS_KEY':'sk-secret-test',
+   'R2_KEY_PREFIX':'aces-music/',
+   'BLOB_READ_WRITE_TOKEN':'test-blob',
+  });self.env.start()
   self.headers=self.make_headers('test-password',{'name':'Test','exp':time.time()*1000+60000})
  def tearDown(self): self.env.stop()
  def make_headers(self,secret,data,origin='https://music.test',host='music.test',extra_cookie=''):
@@ -21,7 +33,7 @@ class ImportTests(unittest.TestCase):
  def mock_import(self,headers=None):
   def download(command,folder,env,notify):
    Path(folder,'Test song.mp3').write_bytes(b'fake audio');return types.SimpleNamespace(returncode=0,stdout=b'',stderr=b'')
-  requests=types.SimpleNamespace(put=lambda url,**kwargs:types.SimpleNamespace(ok=kwargs['headers']['x-vercel-blob-access']=='private'))
+  requests=types.SimpleNamespace(put=lambda url,**kwargs:types.SimpleNamespace(ok=kwargs['headers'].get('Authorization','').startswith('AWS4-HMAC-SHA256') and kwargs['headers'].get('Content-Type')=='audio/mpeg'))
   with patch.dict(sys.modules,{'requests':requests}),patch.object(module,'run_download',side_effect=download):
    return self.call({'url':'https://open.spotify.com/track/'+'a'*22,'rightsConfirmed':True},headers=headers)
  def test_auth_and_origin(self):
@@ -30,13 +42,40 @@ class ImportTests(unittest.TestCase):
   self.assertEqual(self.call({'url':'https://open.spotify.com/playlist/'+'a'*22,'rightsConfirmed':True})[0],400)
   self.assertEqual(self.call({'url':'https://open.spotify.com/track/'+'a'*22})[0],400)
  def test_download_and_private_persistence(self):
+  captured={}
   def download(command,folder,env,notify):
    self.assertIn('--threads',command);self.assertEqual(command[6],'https://open.spotify.com/track/'+'a'*22)
    Path(folder,'Test song.mp3').write_bytes(b'fake audio');return types.SimpleNamespace(returncode=0,stdout=b'',stderr=b'')
-  requests=types.SimpleNamespace(put=lambda url,**kwargs:types.SimpleNamespace(ok=kwargs['headers']['x-vercel-blob-access']=='private'))
+  def fake_put(url,**kwargs):
+   captured['url']=url;captured['headers']=kwargs['headers'];captured['body']=kwargs['data'].read()
+   return types.SimpleNamespace(ok=True,status_code=200)
+  requests=types.SimpleNamespace(put=fake_put)
   with patch.dict(sys.modules,{'requests':requests,'imageio_ffmpeg':types.SimpleNamespace(get_ffmpeg_exe=lambda:'/ffmpeg')}),patch.object(module,'run_download',side_effect=download):
    status,data=self.call({'url':'https://open.spotify.com/track/'+'a'*22,'rightsConfirmed':True})
-  self.assertEqual(status,200);self.assertTrue(data['path'].startswith('music/'));self.assertNotIn('test-blob',json.dumps(data))
+  expected_owner=hashlib.sha256(b'Test').hexdigest()[:32]
+  self.assertEqual(status,200)
+  self.assertTrue(data['path'].startswith(f'music/{expected_owner}/'))
+  self.assertIn('/aces-music-private/aces-music/' + data['path'], captured['url'])
+  self.assertTrue(captured['headers']['Authorization'].startswith('AWS4-HMAC-SHA256'))
+  self.assertEqual(captured['headers']['x-amz-content-sha256'], hashlib.sha256(b'fake audio').hexdigest())
+  self.assertEqual(captured['headers']['Content-Type'], 'audio/mpeg')
+  self.assertNotIn('sk-secret-test',json.dumps(data))
+  self.assertNotIn('ak-secret-test',json.dumps(data))
+  self.assertNotIn('test-blob',json.dumps(data))
+ def test_unconfigured_fails_closed_and_legacy_blob_opt_in(self):
+  def download(command,folder,env,notify):
+   Path(folder,'Test song.mp3').write_bytes(b'fake audio');return types.SimpleNamespace(returncode=0,stdout=b'',stderr=b'')
+  with patch.dict(os.environ,{'R2_BUCKET_NAME':'','ACES_AUDIO_BACKEND':'auto','ACES_LEGACY_BLOB_FALLBACK':'false'}):
+   with patch.dict(sys.modules,{'requests':types.SimpleNamespace(put=lambda *a,**k:self.fail('Should not upload'))}),patch.object(module,'run_download',side_effect=download):
+    status,data=self.call({'url':'https://open.spotify.com/track/'+'a'*22,'rightsConfirmed':True})
+   self.assertEqual(status,503)
+   self.assertTrue(data.get('storageUnavailable'))
+  with patch.dict(os.environ,{'ACES_AUDIO_BACKEND':'blob','BLOB_READ_WRITE_TOKEN':'test-blob'}):
+   requests=types.SimpleNamespace(put=lambda url,**kwargs:types.SimpleNamespace(ok=kwargs['headers'].get('x-vercel-blob-access')=='private',status_code=200))
+   with patch.dict(sys.modules,{'requests':requests}),patch.object(module,'run_download',side_effect=download):
+    status,data=self.call({'url':'https://open.spotify.com/track/'+'a'*22,'rightsConfirmed':True})
+   self.assertEqual(status,200)
+   self.assertNotIn('test-blob',json.dumps(data))
  def test_dynamic_dependency_paths_reach_child(self):
   import tempfile, subprocess
   with tempfile.TemporaryDirectory() as folder:

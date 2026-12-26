@@ -2,7 +2,7 @@ import { annotationUpload } from '../server/exportIdentity.js';
 import { withAdminGeminiKey } from '../server/adminGeminiKeys.js';
 import { AnnotationDraftError, beginAnnotation, keepAnnotationDraft, releaseAnnotation } from '../server/annotationDraft.js';
 import { recordAnnotation } from '../server/recordAnnotation.js';
-import { DIRECT_UPLOAD_AUDIO_PATH } from '../shared/importExpiry.js';
+import { DIRECT_UPLOAD_AUDIO_PATH, directUploadExpiresAt } from '../shared/importExpiry.js';
 import { suggestGlobalMusic, suggestMusic } from '../server/musicSuggestions.js';
 import { geminiApiKeys, geminiKeyContext, requestPaidGeminiKey } from '../server/apiKeys.js';
 import { modelAccess } from '../server/modelAccess.js';
@@ -11,7 +11,15 @@ import { analysisDeadline, progressContext } from '../server/progress.js';
 import { AnalysisError } from '../server/providers.js';
 import { DEFAULT_MODEL, GEMINI_NEON_MODEL, isModelId, type ModelId, type SwarmMode } from '../shared/models.js';
 import { requireSession, session } from '../server/auth.js';
-import { get, del } from '@vercel/blob';
+import {
+  ALLOWED_AUDIO_MIME,
+  deletePrivateAudioObject,
+  getPrivateAudioObject,
+  isAuthorizedAudioPath,
+  MAX_AUDIO_BYTES,
+  normalizeAudioMime,
+} from '../server/audioStorage.js';
+import { sendStorageError, StorageUnavailableError } from '../server/storageErrors.js';
 import { annotateAudio, refineAnnotation } from '../server/annotation.js';
 import { runSwarmAnnotation } from '../server/swarm/pipeline.js';
 import { buildCacheReport, cacheDigest, cacheRevision, evidenceForRevision, groundedReuseAllowed, hashAudio, identityHint,
@@ -34,7 +42,10 @@ async function handler(req: any, res: any) {
   try {
    resolvedSwarmMode = await resolveEnabledSwarmMode(b.swarmMode, isSwarmAction);
   } catch (error) {
-   if (error instanceof ModePolicyError) return res.status(error.status).json({error: error.message});
+   if (error instanceof ModePolicyError) {
+    if (error.storageUnavailable) return sendStorageError(res, error);
+    return res.status(error.status).json({error: error.message});
+   }
    throw error;
   }
  }
@@ -58,15 +69,32 @@ async function handler(req: any, res: any) {
   access = await modelAccess(req, res, requestedModel);
   if (!access) return;
  }
+ const account = session(req)!.name;
  if(b?.audio?.path) {
   const path=b.audio.path;
   if(typeof path!=='string'||!DIRECT_UPLOAD_AUDIO_PATH.test(path))return res.status(400).json({error:'Invalid audio reference.'});
+  if(!isAuthorizedAudioPath(path, account))return res.status(403).json({error:'You do not have access to this audio upload.'});
   try {
-   const stored=await get(path,{access:'private'});
-   if(!stored || stored.statusCode!==200 || stored.blob.size>100*1024*1024)throw new Error('Invalid upload');
-   b.audio.data=Buffer.from(await new Response(stored.stream).arrayBuffer()).toString('base64');
-  }catch{return res.status(400).json({error:'Could not read the audio upload. Please upload again.'});}
-  finally{await del(path).catch(()=>{});}
+   const stored=await getPrivateAudioObject(path,{allowLegacyBlobFallback:false});
+   if(!stored || stored.size>MAX_AUDIO_BYTES)throw new Error('Invalid upload');
+   const expiresAt = directUploadExpiresAt(stored.uploadedAt);
+   if(Number.isFinite(expiresAt) && Date.now() >= expiresAt){
+    await stored.body.cancel().catch(()=>{});
+    return res.status(410).json({code:'UPLOAD_URL_EXPIRED',error:'This audio upload expired. Please upload again.'});
+   }
+   const mime = normalizeAudioMime(stored.contentType);
+   if(mime && !ALLOWED_AUDIO_MIME.test(mime)){
+    await stored.body.cancel().catch(()=>{});
+    return res.status(400).json({error:'Provide a valid audio file.'});
+   }
+   const buffer = Buffer.from(await new Response(stored.body as any).arrayBuffer());
+   if(buffer.byteLength === 0 || buffer.byteLength > MAX_AUDIO_BYTES)throw new Error('Invalid upload');
+   b.audio.data=buffer.toString('base64');
+  }catch(error){
+   if(error instanceof StorageUnavailableError)return sendStorageError(res,error);
+   return res.status(400).json({error:'Could not read the audio upload. Please upload again.'});
+  }
+  finally{await deletePrivateAudioObject(path).catch(()=>{});}
  }
  const revisionScope = b?.revisionScope;
  if (revisionScope !== undefined && (b?.action !== 'refine' || !['matrix','sections'].includes(revisionScope))) return res.status(400).json({error:'Choose a supported revision scope.'});
@@ -82,13 +110,15 @@ async function handler(req: any, res: any) {
  if (typeof b.audioDuration !== 'number' || !Number.isFinite(b.audioDuration) || b.audioDuration < 0) return res.status(400).json({error:'Invalid analysis settings.'});
  if (b.action === 'suggest-global' && b.audioDuration < 1) return res.status(400).json({error:'Load a track with a measured duration to suggest whole-song answers.'});
  if(b.action==='suggest' && (!(b.audioDuration>1) || (b.suggestionStarts!==undefined && (!Array.isArray(b.suggestionStarts)||!b.suggestionStarts.length||b.suggestionStarts.length>200||b.suggestionStarts.some((n:any,i:number)=>typeof n!=='number'||!Number.isFinite(n)||n<0||n>=Math.floor(b.audioDuration)||(i>0&&n<=b.suggestionStarts[i-1]))))))return res.status(400).json({error:'Provide valid section starts and audio duration.'});
- const account = session(req)!.name;
  let claim: Awaited<ReturnType<typeof beginAnnotation>> | undefined;
  if (b.action === 'annotate' || isSwarmAction) {
   try {
    claim = await beginAnnotation(account);
   } catch (error) {
-   if (error instanceof AnnotationDraftError) return res.status(error.status).json({code: error.code, error: error.message});
+   if (error instanceof AnnotationDraftError) {
+    if (error.storageUnavailable) return sendStorageError(res, error);
+    return res.status(error.status).json({code: error.code, error: error.message});
+   }
    throw error;
   }
  }
@@ -188,7 +218,20 @@ async function handler(req: any, res: any) {
     return res.status(409).json(failure);
    }
    if (error instanceof AnalysisError || error instanceof AnnotationDraftError) {
-    const failure = {code: error.code, error: error instanceof AnalysisError ? error.message + ' Your input has been preserved.' : error.message};
+    if (error instanceof AnnotationDraftError && error.storageUnavailable && !streaming) {
+     return sendStorageError(res, error);
+    }
+    const failure = {
+     code: error.code,
+     error: error instanceof AnalysisError ? error.message + ' Your input has been preserved.' : error.message,
+     ...(error instanceof AnnotationDraftError && error.storageUnavailable
+      ? {
+         storageUnavailable: true,
+         ...(error.retryAfterSeconds ? { retryAfterSeconds: Math.ceil(error.retryAfterSeconds) } : {}),
+         ...(error.code === 'ANNOTATION_STORAGE_RECOVERY' ? { recoveryRequired: true } : {}),
+        }
+      : {}),
+    };
     if (streaming) { emit(failure); return res.end(); }
     return res.status(error.status).json(failure);
    }

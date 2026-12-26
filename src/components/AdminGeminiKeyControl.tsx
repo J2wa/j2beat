@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { KeyRound } from 'lucide-react';
+import { isStorageFailure } from '../utils/adaptivePolling';
 
 type KeySettings = {
   activeId: string | null;
@@ -19,7 +20,12 @@ async function requestSettings(change?: KeyChange, signal?: AbortSignal): Promis
     }),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'Could not load Gemini key settings. Try again.');
+  if (!response.ok) {
+    if (isStorageFailure(response.status, data)) {
+      throw new Error(data.error || 'Gemini key settings storage is temporarily unavailable. Your saved keys have not been changed.');
+    }
+    throw new Error(data.error || 'Could not load Gemini key settings. Try again.');
+  }
   return data;
 }
 
