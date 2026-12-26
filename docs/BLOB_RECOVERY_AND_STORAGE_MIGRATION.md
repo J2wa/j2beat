@@ -143,7 +143,7 @@ node scripts/migrate-blob-to-supabase-and-r2.mjs --verify-decryption --apply
 ```
 - Preserves exact AES-256-GCM ciphertext (`iv`, `tag`, `data`) and `encryption_salt` (`config/admin-gemini-keys/<hash>.json`).
 - Verifies decryption in memory when `--verify-decryption` is passed without printing any key material.
-- Verifies byte count and content type in R2 via `HEAD` after every object upload.
+- Checks R2 size and content type via `HEAD`, then streams a signed `GET` pinned to the returned ETag when available. A SHA-256 mismatch or failed read-back stops migration before the cutover update. Allow two Class B reads per copied audio object. Reconcile existing state rows separately before signing off on cleanup.
 - Never deletes any object from Vercel Blob.
 - Updates `music_state_cutover` only when verification passes.
 

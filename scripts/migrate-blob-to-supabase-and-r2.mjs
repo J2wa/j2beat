@@ -75,6 +75,15 @@ function createR2Helpers(env) {
       const res = await fetch(url, { method: 'PUT', headers, body: new Uint8Array(bytes) });
       if (!res.ok) throw new Error(`R2 PUT failed (${res.status}) for ${logicalPath}`);
     },
+    async readSha256(logicalPath, etag) {
+      const conditions = etag ? { 'if-match': etag } : {};
+      const { url, headers } = sign('GET', logicalPath, conditions, sha256Hex(''));
+      const res = await fetch(url, { method: 'GET', headers, redirect: 'error' });
+      if (res.status !== 200 || !res.body) throw new Error(`R2 read-back failed (${res.status}) for ${logicalPath}`);
+      const hash = createHash('sha256');
+      for await (const chunk of res.body) hash.update(chunk);
+      return hash.digest('hex');
+    },
     async head(logicalPath) {
       const { url, headers } = sign('HEAD', logicalPath, {}, sha256Hex(''));
       const res = await fetch(url, { method: 'HEAD', headers });
@@ -309,6 +318,7 @@ export async function migrateLegacyBlob(options = {}) {
         if (!stored || stored.statusCode !== 200) throw new Error(`Could not read audio ${pathname}`);
         const bytes = Buffer.from(await new Response(stored.stream).arrayBuffer());
         const contentType = stored.blob.contentType || 'audio/mpeg';
+        const sourceDigest = sha256Hex(bytes);
         await r2.put(pathname, bytes, contentType);
         const head = await r2.head(pathname);
         if (head.size !== bytes.byteLength) {
@@ -316,6 +326,11 @@ export async function migrateLegacyBlob(options = {}) {
         }
         if (head.contentType && head.contentType.split(';')[0].trim().toLowerCase() !== contentType.split(';')[0].trim().toLowerCase()) {
           throw new Error(`R2 content-type verification failed for ${pathname}`);
+        }
+        // Multipart ETags and matching lengths alone cannot prove byte integrity.
+        const copiedDigest = await r2.readSha256(pathname, head.etag);
+        if (copiedDigest !== sourceDigest) {
+          throw new Error(`R2 SHA-256 verification failed for ${pathname}`);
         }
         summary.audio.migrated++;
         summary.audio.verified++;

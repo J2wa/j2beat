@@ -171,6 +171,10 @@ const dryDb = createMemorySupabase();
 const r2Store = new Map<string, { bytes: Buffer; contentType: string }>();
 const r2Client = {
   async put(path: string, bytes: Buffer, contentType: string) { r2Store.set(path, { bytes: Buffer.from(bytes), contentType }); },
+  async readSha256(path: string, etag: string) {
+    assert.equal(etag, '"r2-etag"');
+    return createHash('sha256').update(r2Store.get(path)!.bytes).digest('hex');
+  },
   async head(path: string) {
     const obj = r2Store.get(path);
     if (!obj) throw new Error('missing');
@@ -203,6 +207,28 @@ assert.deepEqual(r2Store.get(importedPath)?.bytes, audioBytes);
 assert.equal(dryDb.tables.get('music_admin_gemini_keys')?.[0].account_hash, adminHash);
 assert.equal(dryDb.tables.get('music_annotation_drafts')?.[0].slot_id, draftId);
 assert.equal(blobItems.size, 4, 'Legacy Blob objects must never be deleted by migration');
+
+// Same-length corruption must fail before marking state ready, even with a matching HEAD.
+const corruptDb = createMemorySupabase();
+const corruptR2 = {
+  ...r2Client,
+  async put(path: string, bytes: Buffer, contentType: string) {
+    const damaged = Buffer.from(bytes);
+    damaged[0] ^= 1;
+    await r2Client.put(path, damaged, contentType);
+  },
+};
+await assert.rejects(
+  migrateLegacyBlob({
+    apply: true, scope, verifyDecryption: true, blobListFn, blobGetFn,
+    supabaseClient: corruptDb as any, r2Client: corruptR2, now,
+    env: { MUSIC_API_KEY_STORAGE_SECRET: process.env.MUSIC_API_KEY_STORAGE_SECRET },
+  }),
+  /R2 SHA-256 verification failed/,
+);
+assert.equal(corruptDb.tables.get('music_state_cutover')?.length ?? 0, 0);
+assert.equal(blobItems.size, 4);
+assert.deepEqual(blobItems.get(importedPath)?.body, audioBytes);
 
 // 5. Explicit owner recovery refuses missing disabledModes and seeds only unfinalized draft runs
 await assert.rejects(
