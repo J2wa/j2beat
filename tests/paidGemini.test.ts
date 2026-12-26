@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { GEMINI_KEY_HEADER } from '../shared/geminiKey.ts';
-import { DEFAULT_MODEL, DEFAULT_SWARM_MODE, GEMINI_NEON_MODEL, normalizeStudioMode, SWARM_MODE_OPTIONS } from '../shared/models.ts';
+import { DEFAULT_MODEL, GEMINI_NEON_MODEL, normalizeStudioMode } from '../shared/models.ts';
+import { STUDIO_MODE } from '../shared/studioMode.ts';
 import { authenticatePassword, session, sessionCookie } from '../server/auth.ts';
 import { geminiApiKeys, paidGeminiApiKey, requestPaidGeminiKey } from '../server/apiKeys.ts';
 import { withAdminGeminiKey } from '../server/adminGeminiKeys.ts';
@@ -95,8 +96,13 @@ assert.match((await checkCachedClientKey('bad')).data.error, /valid Gemini API k
 errorStatus = 0;
 listStatus = 0;
 
-// The Studio offers three modes and ignores a saved Legacy preference.
-assert.deepEqual(SWARM_MODE_OPTIONS.map(mode => mode.id), ['a1', 'a2', 'b1']);
+// Historical IDs are still readable but only B1 is offered for new sessions.
+assert.equal(STUDIO_MODE.id, 'b1');
+for (const path of ['src/App.tsx', 'src/components/AdminPaidModelControl.tsx']) {
+  const component = readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  assert.doesNotMatch(component, /aces_music_swarm_mode|SWARM_MODE_OPTIONS|selectSwarmMode|updateSwarmMode|Switch pipeline/);
+  assert.match(component, /STUDIO_MODE\.label/);
+}
 assert.equal(normalizeStudioMode('legacy'), undefined);
 assert.equal(normalizeStudioMode('balanced'), 'a1');
 assert.equal(normalizeStudioMode('budget'), 'a2');
@@ -108,7 +114,7 @@ const missingKey = reply();
 assert.equal(await modelAccess({ headers: { host: 'localhost', cookie: userCookieHeader } }, missingKey, GEMINI_NEON_MODEL), undefined);
 assert.equal(missingKey.code, 403);
 
-// 2. Admin role auth, studio GEMINI_PAID_API_KEY isolation, and A1/A2/B1/Legacy policy
+// 2. Admin auth, studio key isolation, and B1-only policy
 process.env.ADMIN_PASSWORD = 'super-secret-admin-pass';
 process.env.GEMINI_PAID_API_KEY = serverPaidKey;
 resetPaidModelPolicyForTests();
@@ -124,14 +130,15 @@ const adminCookie = sessionCookie('StudioAdmin', undefined, 'admin').split(';')[
 assert.equal(session({ headers: { cookie: regularCookie } })?.role, 'user');
 assert.equal(session({ headers: { cookie: adminCookie } })?.role, 'admin');
 
-// Regular users see studio Neon availability and default A1 mode (no ON/OFF gate)
+// The status response also blocks retired modes in cached clients.
 const regularGet = reply();
 await status({ method: 'GET', headers: { host: 'localhost', cookie: regularCookie } }, regularGet);
 assert.equal(regularGet.code, 200);
 assert.equal(regularGet.data.role, 'user');
 assert.equal(regularGet.data.paidModel.serverKeyConfigured, true);
 assert.equal(regularGet.data.paidModel.serverNeonAvailable, true);
-assert.equal(regularGet.data.paidModel.swarmMode, DEFAULT_SWARM_MODE);
+assert.equal(regularGet.data.paidModel.swarmMode, 'b1');
+assert.deepEqual(regularGet.data.paidModel.disabledModes, ['a1', 'a2']);
 assert.equal('regularUsersEnabled' in regularGet.data.paidModel, false);
 assert.equal('allowed' in regularGet.data.paidModel, false);
 
@@ -180,7 +187,7 @@ await status(
 );
 assert.equal(forbiddenSwarmChange.code, 403);
 
-// Admin switches swarm mode between A1, A2, B1, and Legacy via PUT /api/status
+// Exercise the same admin endpoints used by current and cached clients.
 globalThis.fetch = async (input, options) => {
   assert.equal(input, '/api/status');
   const result = reply();
@@ -195,24 +202,11 @@ globalThis.fetch = async (input, options) => {
   return Response.json(result.data, { status: result.code });
 };
 
-for (const nextMode of ['a2', 'b1', 'legacy', 'a1'] as const) {
-  const updated = await updateSwarmMode(nextMode);
-  assert.equal(updated.swarmMode, nextMode);
-  assert.equal(updated.serverKeyConfigured, true);
-  assert.equal(updated.serverNeonAvailable, true);
-  assert.equal(updated.updatedBy, 'StudioAdmin');
-}
-
-// Legacy aliases normalize cleanly ('balanced' -> 'a1', 'budget' -> 'a2'), invalid rejects with 400
-for (const [alias, expected] of [['balanced', 'a1'], ['budget', 'a2']] as const) {
-  const aliasReply = reply();
-  await status(
-    { method: 'PUT', headers: { host: 'localhost', cookie: adminCookie }, body: { swarmMode: alias } },
-    aliasReply,
-  );
-  assert.equal(aliasReply.code, 200);
-  assert.equal(aliasReply.data.paidModel.swarmMode, expected);
-}
+const updated = await updateSwarmMode('b1');
+assert.equal(updated.swarmMode, 'b1');
+assert.equal(updated.serverKeyConfigured, true);
+assert.equal(updated.serverNeonAvailable, true);
+assert.equal(updated.updatedBy, 'StudioAdmin');
 
 const invalidModeReply = reply();
 await status(
@@ -227,28 +221,32 @@ async function changeAvailability(cookie: string, id: string, enabled: boolean) 
   return result;
 }
 
-await updateSwarmMode('a1');
-assert.equal((await changeAvailability(regularCookie, 'a1', false)).code, 403);
-assert.equal((await changeAvailability(adminCookie, 'legacy', false)).code, 400);
-const a1Disabled = await changeAvailability(adminCookie, 'a1', false);
-assert.deepEqual(a1Disabled.data.paidModel.disabledModes, ['a1']);
-assert.equal(a1Disabled.data.paidModel.swarmMode, 'a2');
-assert.equal(await resolveEnabledSwarmMode(undefined, true), 'a2');
-await assert.rejects(resolveEnabledSwarmMode('a1', true), { status: 403 });
-await assert.rejects(resolveEnabledSwarmMode('balanced'), { status: 403 });
-await assert.rejects(updateSwarmMode('a1'), /Enable this mode/);
-await updateSwarmMode('b1');
-assert.deepEqual((await updateSwarmMode('a2')).disabledModes, ['a1']);
+assert.equal((await changeAvailability(regularCookie, 'b1', false)).code, 403);
+for (const mode of ['a1', 'a2', 'balanced', 'budget', 'legacy']) {
+  const rejected = reply();
+  await status({ method: 'PUT', headers: { host: 'localhost', cookie: adminCookie }, body: { swarmMode: mode } }, rejected);
+  assert.equal(rejected.code, 400);
+  assert.equal((await changeAvailability(adminCookie, mode, true)).code, 400);
+  await assert.rejects(resolveEnabledSwarmMode(mode, true), { status: 403 });
+}
+for (const invalid of ['unknown', null, '', false]) {
+  await assert.rejects(resolveEnabledSwarmMode(invalid, true), { status: 400 });
+}
+assert.equal(await resolveEnabledSwarmMode(undefined, true), 'b1');
+assert.equal(await resolveEnabledSwarmMode('b1'), 'b1');
 
 const userAvailability = reply();
 await status({ method: 'GET', headers: { host: 'localhost', cookie: regularCookie } }, userAvailability);
-assert.deepEqual(userAvailability.data.paidModel.disabledModes, ['a1']);
+assert.deepEqual(userAvailability.data.paidModel.disabledModes, ['a1', 'a2']);
 assert.equal(userAvailability.data.paidModel.updatedBy, undefined);
-await changeAvailability(adminCookie, 'a2', false);
-await changeAvailability(adminCookie, 'b1', false);
+const paused = await changeAvailability(adminCookie, 'b1', false);
+assert.deepEqual(paused.data.paidModel.disabledModes, ['a1', 'a2', 'b1']);
 await assert.rejects(resolveEnabledSwarmMode(undefined, true), { status: 403 });
-await changeAvailability(adminCookie, 'a1', true);
-assert.equal(await resolveEnabledSwarmMode(undefined, true), 'a1');
+await assert.rejects(resolveEnabledSwarmMode('b1'), { status: 403 });
+await assert.rejects(updateSwarmMode('b1'), /Enable B1/);
+assert.equal((await changeAvailability(adminCookie, 'a1', true)).code, 400);
+assert.equal((await changeAvailability(adminCookie, 'b1', true)).code, 200);
+assert.equal(await resolveEnabledSwarmMode(undefined, true), 'b1');
 
 async function keySettings(cookie: string, body?: Record<string, unknown>) {
   const result = reply();

@@ -13,17 +13,11 @@ Larger audio files use authenticated short-lived presigned uploads to private Cl
 See the [annotation SOP](Music_Annotation_SOP.md), [annotation template](Human_Music_Annotation_Template.md), and [implementation notes](docs/CONCEPTS_AND_PROMPTS.md).
 
 ## Providers and fallback
-The Studio remembers the user's analysis mode in the current browser.
+Music Studio uses **B1** for new automatic analyses, with Gemini 4 Neon listening and Gemini 4 Hydrogen writing. Old browser preferences are ignored. Historical runs and drafts retain their original mode IDs.
 
-| Mode | Automatic listening | Writer |
-| --- | --- | --- |
-| Mode 1 (A1) | Parallel Hydrogen and Flash-Lite listeners | Gemini 4 Hydrogen |
-| Mode 2 (A2) | Parallel Hydrogen and Flash-Lite listeners | Gemini 3.5 Flash-Lite |
-| Mode 3 (B1) | Gemini 4 Neon | Gemini 4 Hydrogen |
+Set server-only `GEMINI_API_KEY` and/or `OPENROUTER_API_KEY` with an audio-capable `OPENROUTER_MODEL`. Set server-only `GEMINI_PAID_API_KEY` with Gemini 4 Neon access to enable B1. Provider fallback can send audio to the secondary provider and incur additional charges. All attempts failing preserves the draft and leaves local credits available.
 
-Set server-only `GEMINI_API_KEY` and/or `OPENROUTER_API_KEY` with an audio-capable `OPENROUTER_MODEL`. Set server-only `GEMINI_PAID_API_KEY` with Gemini 4 Neon access to enable Mode 3. Provider fallback can send audio to the secondary provider and incur additional charges. All attempts failing preserves the draft and leaves local credits available.
-
-Admins can change the Studio's default analysis mode. The default applies to users who have yet to choose their own mode in the current browser. Model policies, encrypted admin Gemini-key settings, and pending annotation drafts are stored in server-only Supabase PostgreSQL tables with strict RLS and transactional CAS RPCs (`supabase/migrations/20261226180000_durable_state_storage.sql`), failing closed until migration or explicit owner recovery completes.
+Admins can pause or resume B1 for everyone. Studio blocks retired modes and requires Neon access. A missing policy or a stored free-mode default cannot enable paid analysis. Model policies, encrypted admin Gemini-key settings, and pending annotation drafts are stored in server-only Supabase PostgreSQL tables with strict RLS and transactional CAS RPCs (`supabase/migrations/20261226180000_durable_state_storage.sql`), failing closed until migration or explicit owner recovery completes.
 
 All generated and refined outputs receive an evidence-first natural-writing directive, overriding formulaic style instructions while preserving parser field labels. Accuracy cannot be guaranteed by a prompt; human listening review remains necessary.
 
@@ -188,26 +182,18 @@ revision controls, alongside the existing app build and regression checks.
 
 ## Pure-Gemini Neon-Orchestrated Swarm & Self-Improving Loop
 
-Studio supports an admin-selectable swarm mode (`Balanced Swarm`, `Budget Swarm`, or
-`Legacy` sequential fallback via `AdminPaidModelControl`) alongside Browser Web Audio
-DSP telemetry, Supabase `pgvector` persistence, surgical clip refinement, and an
+Studio combines B1 analysis with Browser Web Audio DSP telemetry, Supabase
+`pgvector` persistence, surgical clip refinement, and an
 offline-gated Playbook Meta-Optimizer:
 
 - **Browser Signal Scout** (`src/utils/acousticFingerprint.ts`, `src/components/MusicPlayer.tsx`):
   Computes deterministic stereo correlation/M-S width, 4-band spectral energy, dynamic
   range/clipping telemetry, onset/energy novelty peaks, ending tail behavior, and BPM
   estimates in the browser before upload, rendering novelty ticks on the waveform.
-- **Pure-Gemini Parallel Swarm** (`server/swarm/specialists.ts`, `server/swarm/orchestrator.ts`,
-  `server/swarm/patchCritic.ts`, `server/swarm/pipeline.ts`):
-  - *Balanced*: Runs 3 focused listeners in parallel (`gemini-4-hydrogen` Structure &
-    Timing, `gemini-4-hydrogen` Instruments/Vocals/Melody, `gemini-3.5-flash-lite` Global
-    Mix & Lyrics) sharing one `GeminiAudioFiles` upload, cached `gemini-3.5-flash-lite`
-    Google Search identity research, Supabase Gold exemplar + active Playbook retrieval
-    (`gemini-embedding-001`), a **`gemini-4-neon`** text-only JSON Orchestrator (falling
-    back to `gemini-4-hydrogen` when paid Neon access is off), a deterministic linter
-    (`shared/annotationLint.ts`), a `gemini-4-hydrogen` Audio Patch Critic (JSON patch ops),
-    and conditional semantic humanization (`server/musicHumanizer.ts`).
-  - *Budget*: Uses a single combined `gemini-4-hydrogen` listener + Orchestrator + Critic.
+- **B1 analysis** (`server/swarm/specialists.ts`, `server/swarm/orchestrator.ts`,
+  `server/swarm/patchCritic.ts`, `server/swarm/pipeline.ts`).
+  A combined Neon listener supplies audio evidence to the Hydrogen writer. The
+  pipeline checks the draft with the annotation linter and applies targeted repairs.
 - **Surgical Single-Segment Refine** (`/api/refine-segment`, `src/utils/audioSlice.ts`):
   Slices only `[start - 5s .. end + 5s]` as a 22.05 kHz mono WAV clip in the browser
   and updates just the target segment while preserving neighbors, timestamps outside the
