@@ -34,9 +34,12 @@ assert.ok(!accessed.includes('active_profile') && !accessed.includes('annotation
 assert.match(html,/Natural writing is automatic/);
 assert.doesNotMatch(html,/model-select|swarm-mode-select|Paid Gemini API key/);
 assert.ok(!accessed.includes('aces_music_model'));
-assert.match(html,/aria-pressed="true"[^>]*><span[^>]*><strong>Mode 1 \(A1\)<\/strong>/);
-assert.match(html,/<strong>Mode 2 \(A2\)<\/strong>/);
-assert.match(html,/disabled=""[^>]*><span[^>]*><strong>Mode 3 \(B1\)<\/strong>/);
+assert.ok(!accessed.includes('aces_music_swarm_mode'));
+assert.doesNotMatch(html, /Mode 1 \(A1\)|Mode 2 \(A2\)/);
+assert.match(html, /<strong>Mode 3 \(B1\)<\/strong>/);
+assert.match(PLAIN_MUSIC_PROSE, /Keep timestamps in the Start Time field only/);
+assert.doesNotMatch(SYSTEM_PROMPT, /Include an approximate timestamp within the row/);
+assert.doesNotMatch(MANUAL_MODE_PROMPT, /Include a timestamp inside the narrative/);
 assert.match(html,/Simple language/);
 assert.match(html,/Detailed segmentation/);
 console.log('Passed independently shuffled segment cues, shared natural-writing policy, removed runtime sentence banks, and rendered Studio without template controls or stale preference reads.');

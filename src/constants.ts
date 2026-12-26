@@ -54,7 +54,7 @@ ${GOLDEN_NARRATIVE_RULES}
 - Explain what each tagged instrument and vocal part contributes. For each part, add an audible technique, articulation, rhythmic pattern, or interaction where clear. Several parts can share a sentence when their individual roles are clear.
 - Describe what stands out in the vocal phrasing, register, tone, or layering. Distinguish lead, doubles, and harmonies when supported. Do not assume a specific technique or register.
 - Use a matching instrument tag for every part named in the narrative and describe every tagged part. Drum kit components can illustrate the role of a tagged kit. Use a broader permitted tag when the exact source is uncertain, or omit the claim if it cannot be supported.
-- Describe meaningful entrances, exits, fills, changes in delivery or technique, and shifts in density. Include an approximate timestamp within the row when it helps locate a change. Keep brief changes inside the row.
+- Describe meaningful entrances, exits, fills, changes in delivery or technique, and shifts in density. Describe brief changes in sequence without repeating timestamps in the narrative.
 - Make every row understandable by itself, including returning sections. Say what stays in the arrangement and what changes, when audible.
 - Wording examples only. Use the recording for musical facts: "The drums and bass drop out. The piano repeats a short pattern with a long echo, which makes the section feel more atmospheric." / "The bass follows the kick while the guitar strums chords on the offbeats. That offbeat strum gives the section a bouncy groove."
 

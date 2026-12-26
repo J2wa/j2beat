@@ -1,5 +1,5 @@
 import { describesVocalTag, vocalInstrumentTags } from './vocalParts.js';
-import { ensureFinalOutro, qualifyTimelineVocals, GLOBAL_FIELDS, matchFieldHeader, parseAnnotation, type GlobalMetadata } from './annotationParser.js';
+import { cleanTimelineDescriptions, ensureFinalOutro, qualifyTimelineVocals, GLOBAL_FIELDS, matchFieldHeader, parseAnnotation, type GlobalMetadata } from './annotationParser.js';
 import { bpmToTempoBucket, isLyricsUnavailable, TEMPO_BUCKETS } from './goldenAnnotation.js';
 
 export const GLOBAL_MATRIX_FIELDS = GLOBAL_FIELDS.flatMap(([tagKey], index) => {
@@ -259,7 +259,7 @@ export function updateGlobalAnnotationFields(text: string, fields: GlobalMetadat
 }
 
 export function finishGeneratedAnnotation(text: string, measuredBpm?: number | null): string {
-  const withOutro = qualifyTimelineVocals(ensureFinalOutro(text));
+  const withOutro = qualifyTimelineVocals(ensureFinalOutro(cleanTimelineDescriptions(text)));
   const { globalMetadata } = parseAnnotation(withOutro);
   const matrix = reconcileGeneratedMatrix(globalMetadata, measuredBpm);
   const updates = Object.fromEntries(Object.entries(matrix).filter(([key, value]) => value !== globalMetadata[key as keyof GlobalMetadata]));

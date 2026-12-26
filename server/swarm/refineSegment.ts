@@ -1,6 +1,6 @@
 import { vocalInstrumentTags } from '../../shared/vocalParts.js';
 import { lintAnnotation, type AnnotationLintReport } from '../../shared/annotationLint.js';
-import { parseAnnotation, serializeAnnotation, type AnnotationSection } from '../../shared/annotationParser.js';
+import { cleanSectionDescription, parseAnnotation, serializeAnnotation, type AnnotationSection } from '../../shared/annotationParser.js';
 import { OUTRO_LABEL, SECTION_NAMING_RULES, SECTION_TYPES } from '../../shared/annotationSections.js';
 import { GOLDEN_NARRATIVE_RULES } from '../../shared/goldenAnnotation.js';
 import { INPUT_LANGUAGE_RULES } from '../../shared/inputLanguage.js';
@@ -141,7 +141,7 @@ export async function refineSingleSegment(
   const updatedSection: AnnotationSection = {
     startTime: params.segmentIndex === 0 ? '0:00' : nextStart,
     type: params.segmentIndex === parsed.sections.length - 1 ? OUTRO_LABEL : APPROVED_SECTION_SET.has(rawType) ? rawType : target.type,
-    description: typeof raw.description === 'string' && raw.description.trim() ? raw.description.trim() : target.description,
+    description: typeof raw.description === 'string' && raw.description.trim() ? cleanSectionDescription(raw.description.trim()) || target.description : target.description,
     instruments: typeof raw.instruments === 'string' ? raw.instruments.trim() : target.instruments,
     vibe: typeof raw.vibe === 'string' ? raw.vibe.trim() : target.vibe,
     melody: typeof raw.melody === 'string' ? raw.melody.trim() : target.melody,
