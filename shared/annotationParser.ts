@@ -160,6 +160,65 @@ export const GLOBAL_BOUNDARY = /^[ \t]*(?:(?:#{1,6}[ \t]+)*)(?:\*\*)?(?:Global M
 const START_TIME_FIELD = /^[ \t]*(?:-[ \t]*)?(?:\*\*)?Start Time(?::(?:\*\*)?|\*\*:)?[ \t]*/im;
 const SECTION_TYPE_FIELD = /^[ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?(?:\*\*)?Section Type(?::(?:\*\*)?|\*\*:)[ \t]*/im;
 
+// Only remove clock cues in section prose. Keep starts, musical values, global
+// fields, and the research footer independent of wording changes.
+const clock = String.raw`(?:\d{1,3}:)?\d{1,3}:[0-5]\d(?:[.,]\d+)?s?\b`;
+const qualifier = String.raw`(?:\b(?:about|approximately|roughly|the)\s+)?`;
+const position = String.raw`\b(?:starting at|ending at|at|by|from|around|near|after|before|until|between|through|past|since)\s+`;
+const prefix = `(?:${position})?${qualifier}`;
+const join = String.raw`\s*(?:[-–—]|to|through|until|and)\s*(?:at\s+)?`;
+const clockCue = new RegExp(
+  prefix + String.raw`(?:[\[(]\s*)?` + prefix + String.raw`(?:[~≈]\s*)?\b` + clock +
+  `(?:${join}${clock})?` + String.raw`(?:\s+mark\b)?(?:\s*[\])])?(?:\s+onwards?\b)?`,
+  'gi',
+);
+// Explicit positions such as "at 12 seconds" are distinct from durations
+// such as "holds for 12 seconds".
+const seconds = String.raw`\d{1,4}(?:\.\d+)?\s*(?:seconds?|secs?|s)\b`;
+const elapsedCue = new RegExp(
+  position + qualifier + seconds + String.raw`(?:\s+mark\b)?(?:\s+in\b(?=\s*[,.;]|$))?`,
+  'gi',
+);
+
+export function cleanSectionDescription(value: string): string {
+  if (!/\d/.test(value)) return value;
+  return value.split('\n').map(line => {
+    const stripped = line.replace(clockCue, '').replace(elapsedCue, '');
+    if (stripped === line) return line;
+    return stripped
+      .replace(/\(\s*\)|\[\s*\]/g, '')
+      .replace(/^[ \t]*[,;:.\-–—|]+[ \t]*/, '')
+      .replace(/([.!?])\s*[,;:–—-]+\s*/g, '$1 ')
+      .replace(/[ \t]+([,.;:!?])/g, '$1')
+      .replace(/,\s*([,.!?])/g, '$1')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim()
+      .replace(/(^|[.!?] +)[a-z]/g, start => start.toUpperCase());
+  }).join('\n');
+}
+
+export function cleanTimelineDescriptions(source: string): string {
+  const { annotation } = splitResearch(source);
+  const boundary = annotation.search(GLOBAL_BOUNDARY);
+  const timeline = boundary < 0 ? annotation : annotation.slice(0, boundary);
+  let inSection = false;
+  let inDescription = false;
+  const cleaned = timeline.replace(/[^\r\n]+/g, line => {
+    if (START_TIME_FIELD.test(line)) {
+      inSection = true;
+      inDescription = false;
+      return line;
+    }
+    if (!inSection) return line;
+    const field = matchFieldHeader(line, sectionFields);
+    if (field) inDescription = field.label === 'Description' || field.label === 'Narrative Description';
+    if (!inDescription || !/\d/.test(line)) return line;
+    const value = field?.rest ?? line;
+    return line.slice(0, line.length - value.length) + cleanSectionDescription(value);
+  });
+  return cleaned + source.slice(timeline.length);
+}
+
 export function parseAnnotation(source: string) {
   const { annotation } = splitResearch(source);
   const globalStart = annotation.search(GLOBAL_BOUNDARY);
@@ -168,7 +227,7 @@ export function parseAnnotation(source: string) {
   const sections: AnnotationSection[] = blocks.map(block => {
     const fields = readFields(block, sectionFields);
     const instruments = fields.get('Instruments') ?? '';
-    const description = fields.get('Narrative Description') || fields.get('Description') || '';
+    const description = cleanSectionDescription(fields.get('Narrative Description') || fields.get('Description') || '');
     const melody = fields.get('Melody') ?? '';
     return {
       startTime: /^[ \t]*\[?(\d+:\d{2})\]?/.exec(block)?.[1] ?? '0:00',
@@ -239,7 +298,7 @@ export function serializeAnnotation(
       [
         `- **Start Time:** ${section.startTime || '0:00'}`,
         `- **Section Type:** ${index === sections.length - 1 && section.type.toLowerCase() !== OUTRO_LABEL ? OUTRO_LABEL : section.type}`,
-        `- **Narrative Description:** ${section.description}`,
+        `- **Narrative Description:** ${cleanSectionDescription(section.description)}`,
         `- **Instruments:** ${vocalInstrumentTags(section.description, section.instruments)}`,
         `- **Vibe Tags:** ${section.vibe}`,
         `- **Melody:** ${section.melody}`,

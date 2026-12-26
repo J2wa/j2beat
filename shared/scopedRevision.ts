@@ -10,7 +10,7 @@ export const SCOPED_REVISIONS = {
   },
   sections: {
     label: 'Revise All Section Descriptions',
-    instruction: 'Re-listen to every existing timeline section and rewrite all Narrative Description fields using the recording and analysis guidance. Keep every existing section start time, label, instrument list, vibe and melody exactly as supplied. Describe the parts at those exact timestamps and how the recording ends. Keep the Global Musical Matrix unchanged.',
+    instruction: 'Re-listen to every existing timeline section and rewrite all Narrative Description fields using the recording and analysis guidance. Keep every existing section start time, label, instrument list, vibe and melody exactly as supplied. Describe the parts and how the recording ends. Omit all timecodes from the narrative. Keep the Global Musical Matrix unchanged.',
   },
 } as const;
 

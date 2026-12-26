@@ -2,7 +2,7 @@ import { withAdminGeminiKey } from '../server/adminGeminiKeys.js';
 import { AnnotationDraftError, clearPendingAnnotation, getPendingAnnotation, getStoredPendingAnnotation } from '../server/annotationDraft.js';
 import { listRunHistory, readRunCursor } from '../server/runHistory.js';
 import { computeAnnotationDiff } from '../shared/annotationDiff.js';
-import { parseAnnotation } from '../shared/annotationParser.js';
+import { cleanTimelineDescriptions, parseAnnotation } from '../shared/annotationParser.js';
 import { GEMINI_KEY_HEADER, isGeminiKey } from '../shared/geminiKey.js';
 import { paidGeminiApiKey } from '../server/apiKeys.js';
 import { requireAdmin, requireSession, session } from '../server/auth.js';
@@ -125,6 +125,7 @@ async function handler(req: any, res: any) {
     return res.status(400).json({ error: 'Provide the finalized annotation text.' });
   }
 
+  const finalText = cleanTimelineDescriptions(b.finalText);
   const requestedRunId = typeof b.runId === 'string' && b.runId.trim() ? b.runId.trim() : null;
   const account = currentUser!.name;
   let draft: Awaited<ReturnType<typeof getStoredPendingAnnotation>> = null;
@@ -136,14 +137,16 @@ async function handler(req: any, res: any) {
     draftReadError = error;
   }
   if (typeof b.draftId === 'string' && draft?.id !== b.draftId) {
-    const saved = await getFinalizationReceipt(account, { id: b.draftId, runId: requestedRunId }, b.finalText);
+    const identity = { id: b.draftId, runId: requestedRunId };
+    const saved = await getFinalizationReceipt(account, identity, finalText)
+      ?? (finalText !== b.finalText ? await getFinalizationReceipt(account, identity, b.finalText) : null);
     if (saved) {
       return res.status(200).json({
         supabaseConfigured: true,
         finalId: saved.id,
         isGold: saved.is_gold,
         isEvalHoldout: saved.is_eval_holdout,
-        diff: saved.structured_diff ?? computeAnnotationDiff(b.finalText, b.finalText),
+        diff: saved.structured_diff ?? computeAnnotationDiff(finalText, finalText),
       });
     }
   }
@@ -171,12 +174,12 @@ async function handler(req: any, res: any) {
   let initialText = pending?.text ?? (typeof b.initialText === 'string' ? b.initialText : '');
   if (!initialText && runId) {
     const existing = await getRunById(runId, account);
-    initialText = existing?.initial_ai_output ?? b.finalText;
+    initialText = existing?.initial_ai_output ?? finalText;
   }
-  if (!initialText) initialText = b.finalText;
+  if (!initialText) initialText = finalText;
 
-  const parsed = parseAnnotation(b.finalText);
-  const diff = computeAnnotationDiff(initialText, b.finalText);
+  const parsed = parseAnnotation(finalText);
+  const diff = computeAnnotationDiff(initialText, finalText);
   const genreTags = splitCleanTags(parsed.globalMetadata.genreEraSceneTags);
   const instrumentTags = [...new Set([
     ...splitCleanTags(parsed.globalMetadata.instrumentationTags),
@@ -205,7 +208,7 @@ async function handler(req: any, res: any) {
       finalizedBy: currentUser?.name ?? null,
       trackName: typeof b.trackName === 'string' && b.trackName.trim() ? b.trackName.trim() : parsed.globalMetadata.songTitle || 'Untitled track',
       audioDurationSec: typeof b.audioDuration === 'number' && Number.isFinite(b.audioDuration) ? b.audioDuration : 0,
-      finalOutput: b.finalText,
+      finalOutput: finalText,
       parsedSections: parsed.sections,
       parsedGlobal: parsed.globalMetadata,
       genreTags,

@@ -15,7 +15,7 @@ SOURCE OF TRUTH RULES
 - Do not supply musical details from memory or from the title alone. Use supplied verified Google Search passages for cited global context.
 - Do not strengthen or soften a claim. If the annotator wrote probably, likely or sounds like, keep that uncertainty in the prose.
 - Do not correct the annotator's musical judgement. If something looks wrong, flag it with a NEEDS INPUT marker instead of changing it.
-- Keep the annotator's chronology, timestamps, section labels, instrument names, tags and supplied Melody text exactly as given.
+- Keep the annotator's chronology, section start times, section labels, instrument names, tags and supplied Melody text exactly as given.
 
 WHAT YOU COPY EXACTLY
 - Start Time, Section Type, Instruments, Vibe Tags and Melody for every segment.
@@ -32,7 +32,7 @@ ${GOLDEN_NARRATIVE_RULES}
 - Write from that segment's own input row only. Make every narrative understandable by itself. Never refer to another segment, to earlier or later material, or to the section label itself.
 - Name every instrument in the segment's Instruments list in the narrative. Describe its role and technique only as far as the annotator's notes say. If the notes give nothing about an instrument, name it plainly alongside the others without describing how it sounds.
 - Do not name an instrument that is not in the segment's Instruments list. If the notes describe a part that is missing from the list, write the sentence only after adding a NEEDS INPUT marker at the end of the narrative.
-- Use the annotator's recorded changes, entrances, exits and fills. Include a timestamp inside the narrative only if the annotator supplied one.
+- Use the annotator's recorded changes, entrances, exits and fills. Use timing notes to order events. Keep timestamps out of the narrative.
 - Do not analyse lyrics. Do not use parentheses.
 - Use the sentence count in the input header as a guide. Add a short sentence when needed to preserve a supported detail.
 - Returning sections that are alike should be described with the same facts and different wording. Never invent a difference between repeated sections for variety.

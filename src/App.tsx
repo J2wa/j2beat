@@ -11,7 +11,7 @@ import { SegmentInstrumentPicker } from './components/SegmentInstrumentPicker';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import type { PaidModelPolicyStatus } from './services/paidGemini';
 import { parseAnnotation, serializeAnnotation, isSectionUnsure, type AnnotationSection, type GlobalMetadata } from "./utils/annotationForm";
-import { ensureFinalOutro } from '../shared/annotationParser';
+import { cleanTimelineDescriptions, ensureFinalOutro } from '../shared/annotationParser';
 import { ManualMode } from './components/ManualMode';
 import { AnnotationGuidelines } from './components/AnnotationGuidelines';
 import { importedAudioExpiresAt } from "../shared/importExpiry";
@@ -604,6 +604,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
   const commitAnnotationChange = useCallback(
     (nextText: string, label: string, options?: { resetHistory?: boolean }) => {
       const id = `rev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      nextText = cleanTimelineDescriptions(nextText);
       setResult(nextText);
       setFinalizedResult(null);
       parseSections(nextText);
@@ -758,7 +759,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     if (isEditing) {
       const before = result || "";
       const text = editTab === "raw"
-        ? ensureFinalOutro(before)
+        ? ensureFinalOutro(cleanTimelineDescriptions(before))
         : serializeAnnotation(sections, globalMetadata, research, audioQaIncomplete);
       if (text.trim() !== before.trim()) {
         commitAnnotationChange(text, editTab === "raw" ? "Raw markdown edit" : "Form edit");
@@ -1098,10 +1099,11 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
         setInitialAiDraft(null);
         setRevisionHistory([]);
       } else {
-        setResult(item.text);
-        setFinalizedText(item.finalized ? item.text : null);
+        const displayText = cleanTimelineDescriptions(item.text);
+        setResult(displayText);
+        setFinalizedText(item.finalized ? displayText : null);
         setInitialAiDraft(item.text);
-        setRevisionHistory([{ id: `rev-${Date.now()}-loaded`, label: 'Loaded draft', timestamp: Date.now(), text: item.text }]);
+        setRevisionHistory([{ id: `rev-${Date.now()}-loaded`, label: 'Loaded draft', timestamp: Date.now(), text: displayText }]);
         parseSections(item.text);
       }
       setView('workspace');
@@ -1229,7 +1231,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     setManualMode(false);
     setView('workspace');
     if (!pendingAnnotation || pendingIsOpen) return;
-    const text = savedPending?.text ?? pendingAnnotation.text;
+    const text = cleanTimelineDescriptions(savedPending?.text ?? pendingAnnotation.text);
     audioRef.current?.pause();
     importedSource.current = null;
     currentArchiveId.current = savedPending?.id ?? null;
@@ -1257,7 +1259,8 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
     const currentText = result && isEditing
       ? editTab === 'raw' ? ensureFinalOutro(result) : serializeAnnotation(sections, globalMetadata, research, audioQaIncomplete)
       : result;
-    const text = backgroundDraft ? (savedPending?.text ?? backgroundDraft.text) : currentText;
+    const submitted = backgroundDraft ? (savedPending?.text ?? backgroundDraft.text) : currentText;
+    const text = submitted && cleanTimelineDescriptions(submitted);
     if (!text?.trim()) {
       const message = 'Add annotation text before finalizing.';
       if (fromPrompt) setFinalizeError(message);
@@ -1868,7 +1871,7 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
               text={sections
                 .map(
                   (s) =>
-                    `[${s.startTime}] ${s.type}: ${s.description}`,
+                    `${s.type}: ${s.description}`,
                 )
                 .join("\n")}
               label="Copy All Segments"
@@ -2301,13 +2304,14 @@ export default function App({ userRole = 'user' }: { userRole?: 'admin' | 'user'
                         setCurrentRunId(run.runId);
                         setInitialAiDraft(run.finalOutput);
                         setRevisionHistory([{ id: `rev-${Date.now()}-lib`, label: 'Loaded from Library', timestamp: Date.now(), text: run.finalOutput }]);
-                        setResult(run.finalOutput);
+                        const displayText = cleanTimelineDescriptions(run.finalOutput);
+                        setResult(displayText);
                         setSwarmMeta(null);
                         setCacheReport(null);
                         setResultTab('timeline');
                         setQuickTagsIdx(null);
                         setFinalizedResult(null);
-                        setFinalizedText(run.finalOutput);
+                        setFinalizedText(displayText);
                         setIsEditing(false);
                         setManualMode(false);
                         parseSections(run.finalOutput);

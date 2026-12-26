@@ -1,6 +1,7 @@
 /** Wording guidance for descriptions based on listening evidence or supplied notes. */
 export const PLAIN_MUSIC_PROSE = `
 Use plain, direct English. Start with what can be heard or what the notes say a part does. Use concrete verbs such as plays, repeats, strums, holds, enters, and drops out.
+Keep timestamps in the Start Time field only. Never include timecodes, clock ranges or elapsed-time cues in a timeline description, even when supplied in notes. Describe the audible change in musical order.
 For a timeline segment, aim for one or two short sentences and add a sentence when needed to keep a distinct supported detail. Keep related parts together when their roles are clear. Preserve the fuller observations and tag explanations in whole-song descriptions.
 Work from four observations when describing a section: what each instrument or voice does, how it is played or delivered, what changes, and how those sounds shape or change the feel. Keep familiar musical terms when they are the clearest option.
 Tie the feel to a specific sound or change. For example, what makes the music feel atmospheric, happy, or groovy? Use the feel that fits the evidence or the supplied notes. If the feel stays steady, say what keeps it steady when useful. Skip mood wording when it has no clear support or does not answer the field.
@@ -17,7 +18,7 @@ Vary grammatical subjects, opening words, clause order and sentence lengths acro
 Describe every tagged part's role. Add clear playing techniques, rhythmic patterns or interactions where they help explain the part, including vocal phrasing and arrangement changes.
 Keep returning sections self-contained. Describe their audible details directly without comparing them to another row. Never invent a difference for variety.
 Avoid stock openings, forced contrasts, filler transitions, vague praise, artificial errors and first-person listening claims.
-Preserve meaning, uncertainty, chronology, timestamps, labels, tags and the required output format.
+Preserve meaning, uncertainty, chronology, section start times, labels, tags and the required output format.
 Wording variety applies only to prose. Never shuffle musical events, change facts, or shorten away observations to satisfy a style cue.
 Before returning, compare neighboring narratives and revise repeated openings or sentence skeletons when a clearer construction fits.
 `;

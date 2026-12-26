@@ -26,6 +26,7 @@ import { buildCacheReport, cacheDigest, cacheRevision, evidenceForRevision, grou
   prepareAudio, retainAudioCache, reuseCompleteRun, RevisionInProgress, withCacheUsage } from '../server/musicCache.js';
 import { reviseSelectedMusicFields } from '../server/scopedMusicRevision.js';
 import type { CacheOperation } from '../shared/musicCache.js';
+import { cleanTimelineDescriptions } from '../shared/annotationParser.js';
 import { splitResearch } from '../shared/research.js';
 export const config = { maxDuration: 300 };
 async function handler(req: any, res: any) {
@@ -130,6 +131,7 @@ async function handler(req: any, res: any) {
  try {
    const args = [b.audio, !!b.isSimplified, !!b.isHighAccuracy, b.creativeGuidance || '', b.audioDuration, requestedModel, b.songHint || ''] as const;
    const payload = await geminiKeyContext.run(access.geminiKey, () => progressContext.run((stage, preview) => {
+    if (preview && (claim || b.action === 'refine')) preview = cleanTimelineDescriptions(preview);
     if (claim && preview) latestPreview = preview;
     if (streaming) emit({stage, preview});
    }, async () => {
@@ -194,6 +196,7 @@ async function handler(req: any, res: any) {
      }
     }));
    }));
+   if (claim || b.action === 'refine') payload.text = cleanTimelineDescriptions(payload.text);
    const draft = claim && await keepAnnotationDraft(claim, {
     text: payload.text, runId: 'runId' in payload ? payload.runId : null, trackName, duration: b.audioDuration,
    });

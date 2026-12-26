@@ -2,6 +2,6 @@
 export const CACHE_VERSIONS = {
   "evidence": "6dda151d11890cf4843b1ef81131af3bb04c8cd61f87a4733de90a42fcd49157",
   "research": "93b63e451ea9361ea26f5ce4ad05664f8da4ae812c9abb0e7248344ca5f7b2df",
-  "result": "ff982696e3bf12ebd09992ee665c006836a16d2af16f8bcafb4990bddebd6c0f",
-  "revision": "357c97cf1bb093343b24ce1806f8be7f87a4ee1890ce0a6aa3372f9015fd7c7d"
+  "result": "75996fb36dcb59ce38f97388de7d528a41ef0060c9ea28402d6b235fc94b28ce",
+  "revision": "2e6c6f5bab8838a7a6f219a021f4808693a369b512ab68cf523d827e1c0e6144"
 } as const;
