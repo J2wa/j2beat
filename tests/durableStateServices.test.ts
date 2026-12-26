@@ -190,42 +190,46 @@ try {
 
   // Normal update without confirmPolicyRecovery also fails closed
   await assert.rejects(
-    setPaidModelPolicy({ swarmMode: 'a1', updatedBy: 'StudioAdmin' }),
+    setPaidModelPolicy({ swarmMode: 'b1', updatedBy: 'StudioAdmin' }),
     { code: 'STATE_RECOVERY_REQUIRED', status: 503 },
   );
 
   // 2. Explicit owner recovery marks policy ready with explicit disabledModes
   const recovered = await setPaidModelPolicy({
-    swarmMode: 'a2',
-    disabledModes: ['b1'],
+    swarmMode: 'b1',
+    disabledModes: ['a1', 'a2'],
     confirmPolicyRecovery: true,
     updatedBy: 'StudioAdmin',
   });
-  assert.equal(recovered.swarmMode, 'a2');
-  assert.deepEqual(recovered.disabledModes, ['b1']);
+  assert.equal(recovered.swarmMode, 'b1');
+  assert.deepEqual(recovered.disabledModes, ['a1', 'a2']);
   assert.equal(recovered.version, 1);
 
   // 3. 60s display cache + single-flight deduplication vs authoritative fresh reads
   counters.policySelects = 0;
   resetPaidModelPolicyForTests();
   const [d1, d2, d3] = await Promise.all([getPaidModelPolicy(), getPaidModelPolicy(), getPaidModelPolicy()]);
-  assert.equal(d1.swarmMode, 'a2');
-  assert.equal(d2.swarmMode, 'a2');
-  assert.equal(d3.swarmMode, 'a2');
+  for (const policy of [d1, d2, d3]) assert.equal(policy.swarmMode, 'b1');
   assert.equal(counters.policySelects, 1, 'Concurrent status reads must coalesce into a single DB query');
   await getPaidModelPolicy();
   assert.equal(counters.policySelects, 1, 'Cached status read must reuse value within 60s');
 
   // Authoritative policy check bypasses cache
-  await assert.rejects(resolveEnabledSwarmMode('b1'), { status: 403 });
+  assert.equal(await resolveEnabledSwarmMode('b1'), 'b1');
   assert.equal(counters.policySelects, 2, 'resolveEnabledSwarmMode must always hit DB authoritatively');
 
-  // External DB change disabling a2 must immediately block execution even while display cache is warm
+  // An external pause must block B1 immediately, even while the display cache is warm.
   await db.query(
     `update public.music_studio_policies set disabled_modes = array['a2','b1'], version = 2 where scope = $1`,
     [process.env.ACES_MUSIC_DATA_SCOPE],
   );
-  await assert.rejects(resolveEnabledSwarmMode('a2'), { status: 403 });
+  await assert.rejects(resolveEnabledSwarmMode('b1'), { status: 403 });
+  await db.query(
+    `update public.music_studio_policies set swarm_mode = 'a1', disabled_modes = '{}', version = 3 where scope = $1`,
+    [process.env.ACES_MUSIC_DATA_SCOPE],
+  );
+  await assert.rejects(resolveEnabledSwarmMode(undefined, true), { status: 403 });
+  await assert.rejects(resolveEnabledSwarmMode('a1'), { status: 403 });
 
   // 4. Encrypted admin Gemini keys byte-for-byte compatibility + status-only cache vs fresh AI read
   await db.query(

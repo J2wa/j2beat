@@ -1,9 +1,9 @@
 import { BlobPreconditionFailedError, get, put } from '@vercel/blob';
 import {
-  availableStudioModes, DEFAULT_SWARM_MODE, normalizeStudioMode, normalizeSwarmMode, SWARM_MODE_OPTIONS,
+  normalizeSwarmMode,
   type StudioMode, type StudioModeChange, type SwarmMode,
 } from '../shared/models.js';
-import { paidGeminiApiKey } from './apiKeys.js';
+import { RETIRED_MODES, STUDIO_MODE } from '../shared/studioMode.js';
 import { assertBlobCircuitClosed, isBlobCircuitOpen, recordBlobFailure, recordBlobSuccess } from './blobCircuitBreaker.js';
 import { annotationScope } from './exportIdentity.js';
 import { allowLegacyBlobStateReads, requireStateCutoverReady, resolveStateBackend } from './storageConfig.js';
@@ -34,16 +34,26 @@ let cachedPolicy: { value: PaidModelPolicy; expiresAt: number } | null = null;
 let inFlightDisplayRead: Promise<PaidModelPolicy> | null = null;
 let cacheGeneration = 0;
 
-function defaultPolicy(): PaidModelPolicy {
+function studioPolicy(enabled: boolean): PaidModelPolicy {
   return {
-    swarmMode: normalizeSwarmMode(process.env.SWARM_DEFAULT_MODE) ?? DEFAULT_SWARM_MODE,
-    disabledModes: [],
+    swarmMode: STUDIO_MODE.id,
+    disabledModes: enabled ? [...RETIRED_MODES] : [...RETIRED_MODES, STUDIO_MODE.id],
   };
 }
 
-function normalizeDisabledModes(input: unknown): StudioMode[] {
-  const list = Array.isArray(input) ? input : [];
-  return SWARM_MODE_OPTIONS.map(mode => mode.id).filter(id => list.includes(id));
+function storedPolicy(mode: unknown, disabled: unknown): PaidModelPolicy {
+  // Never turn an older free-mode default or a malformed policy into paid access.
+  return studioPolicy(mode === STUDIO_MODE.id && Array.isArray(disabled)
+    && disabled.every(id => id === STUDIO_MODE.id || RETIRED_MODES.includes(id))
+    && !disabled.includes(STUDIO_MODE.id));
+}
+
+function updatedModes(current: PaidModelPolicy, change?: StudioModeChange): PaidModelPolicy {
+  if (change) return studioPolicy(change.enabled);
+  if (current.disabledModes.includes(STUDIO_MODE.id)) {
+    throw new ModePolicyError(400, 'Enable B1 before setting it as the default.');
+  }
+  return studioPolicy(true);
 }
 
 export class ModePolicyError extends Error {
@@ -84,7 +94,7 @@ async function readPolicyFromBlob(): Promise<PolicyRead> {
   try {
     const stored = await get(PAID_MODEL_POLICY_PATH, { access: 'private', useCache: false });
     recordBlobSuccess();
-    if (!stored) return { value: defaultPolicy(), version: null, fromLegacyBlob: true };
+    if (!stored) return { value: studioPolicy(false), version: null, fromLegacyBlob: true };
     if (stored.statusCode !== 200) throw new Error('Unexpected policy response.');
     const parsed = await new Response(stored.stream).json() as Partial<PaidModelPolicy>;
     return {
@@ -92,8 +102,7 @@ async function readPolicyFromBlob(): Promise<PolicyRead> {
       version: null,
       fromLegacyBlob: true,
       value: {
-        swarmMode: normalizeSwarmMode(parsed.swarmMode) ?? defaultPolicy().swarmMode,
-        disabledModes: normalizeDisabledModes(parsed.disabledModes),
+        ...storedPolicy(parsed.swarmMode, parsed.disabledModes),
         updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
         updatedBy: typeof parsed.updatedBy === 'string' ? parsed.updatedBy : undefined,
       },
@@ -133,8 +142,7 @@ async function readPolicyFromSupabase(): Promise<PolicyRead> {
       version: Number(data.version),
       cutoverReady: true,
       value: {
-        swarmMode: normalizeSwarmMode(data.swarm_mode) ?? defaultPolicy().swarmMode,
-        disabledModes: normalizeDisabledModes(data.disabled_modes),
+        ...storedPolicy(data.swarm_mode, data.disabled_modes),
         updatedAt: typeof data.updated_at === 'string' ? data.updated_at : undefined,
         updatedBy: typeof data.updated_by === 'string' ? data.updated_by : undefined,
         version: Number(data.version),
@@ -155,7 +163,7 @@ async function readPolicyFromSupabase(): Promise<PolicyRead> {
     });
   }
   if (cutover.data?.policy_ready === true || !requireStateCutoverReady()) {
-    return { value: defaultPolicy(), version: null, cutoverReady: true };
+    return { value: studioPolicy(false), version: null, cutoverReady: true };
   }
   if (allowLegacyBlobStateReads() && !isBlobCircuitOpen()) {
     return await readPolicyFromBlob();
@@ -165,7 +173,7 @@ async function readPolicyFromSupabase(): Promise<PolicyRead> {
 
 async function readPolicy(): Promise<PolicyRead> {
   const backend = resolveStateBackend();
-  if (backend === 'memory') return { value: memoryPolicy ?? defaultPolicy(), version: memoryPolicy?.version ?? null, cutoverReady: true };
+  if (backend === 'memory') return { value: memoryPolicy ?? studioPolicy(true), version: memoryPolicy?.version ?? null, cutoverReady: true };
   if (backend === 'supabase') return readPolicyFromSupabase();
   if (backend === 'blob') return readPolicyFromBlob();
   throw new ModePolicyError(503, 'Studio mode storage is not configured. Configure Supabase durable state.', {
@@ -198,14 +206,13 @@ export async function getPaidModelPolicy(): Promise<PaidModelPolicy> {
 export async function resolveEnabledSwarmMode(requested: unknown, useDefault = false): Promise<SwarmMode> {
   // Authorization checks always bypass the display cache and perform an authoritative read.
   const { value: policy } = await readPolicy();
-  const mode = useDefault
-    ? normalizeSwarmMode(requested) ?? policy.swarmMode
-    : normalizeStudioMode(requested);
+  const mode = requested === undefined && useDefault ? policy.swarmMode : normalizeSwarmMode(requested);
   if (!mode) throw new ModePolicyError(400, 'Choose a supported analysis mode.');
-
-  const studioMode = SWARM_MODE_OPTIONS.find(option => option.id === mode);
-  if (studioMode && policy.disabledModes.includes(studioMode.id)) {
-    throw new ModePolicyError(403, `${studioMode.label} is disabled by a Studio admin. Choose an enabled analysis mode.`);
+  if (mode !== STUDIO_MODE.id) {
+    throw new ModePolicyError(403, 'This mode has been retired. Reload Studio to use B1.');
+  }
+  if (policy.disabledModes.includes(mode)) {
+    throw new ModePolicyError(403, 'B1 is paused. Ask a Studio admin to enable analysis.');
   }
   return mode;
 }
@@ -217,6 +224,10 @@ export async function setPaidModelPolicy(input: {
   confirmPolicyRecovery?: boolean;
   updatedBy: string;
 }): Promise<PaidModelPolicy> {
+  if ((input.swarmMode !== undefined && input.swarmMode !== STUDIO_MODE.id) ||
+      (input.modeAvailability && input.modeAvailability.id !== STUDIO_MODE.id)) {
+    throw new ModePolicyError(400, 'Only B1 is supported in Studio.');
+  }
   const backend = resolveStateBackend();
   const updatedBy = input.updatedBy.slice(0, 80);
 
@@ -231,8 +242,7 @@ export async function setPaidModelPolicy(input: {
     }
 
     let expectedVersion: number | null = null;
-    let nextDisabled: Set<StudioMode>;
-    let swarmMode: SwarmMode;
+    let modes: PaidModelPolicy;
     let markReady = false;
 
     if (input.confirmPolicyRecovery) {
@@ -252,11 +262,7 @@ export async function setPaidModelPolicy(input: {
         });
       }
       expectedVersion = existing.data ? Number(existing.data.version) : null;
-      nextDisabled = new Set(normalizeDisabledModes(input.disabledModes));
-      swarmMode = input.swarmMode;
-      if (swarmMode !== 'legacy' && nextDisabled.has(swarmMode)) {
-        throw new ModePolicyError(400, 'Enable this mode before setting it as the default.');
-      }
+      modes = storedPolicy(input.swarmMode, input.disabledModes);
       markReady = true;
     } else {
       const currentRead = await readPolicyFromSupabase();
@@ -264,26 +270,14 @@ export async function setPaidModelPolicy(input: {
         throw recoveryRequiredError();
       }
       expectedVersion = currentRead.version;
-      nextDisabled = new Set(currentRead.value.disabledModes);
-      swarmMode = input.swarmMode ?? currentRead.value.swarmMode;
-      if (input.modeAvailability) {
-        const { id, enabled } = input.modeAvailability;
-        if (enabled) nextDisabled.delete(id);
-        else nextDisabled.add(id);
-        if (swarmMode !== 'legacy' && nextDisabled.has(swarmMode)) {
-          const [fallback] = availableStudioModes([...nextDisabled], Boolean(paidGeminiApiKey()));
-          if (fallback) swarmMode = fallback.id;
-        }
-      } else if (swarmMode !== 'legacy' && nextDisabled.has(swarmMode)) {
-        throw new ModePolicyError(400, 'Enable this mode before setting it as the default.');
-      }
+      modes = updatedModes(currentRead.value, input.modeAvailability);
     }
 
     const { data, error } = await db.rpc('cas_music_studio_policy', {
       p_scope: annotationScope(),
       p_expected_version: expectedVersion,
-      p_swarm_mode: swarmMode,
-      p_disabled_modes: [...nextDisabled],
+      p_swarm_mode: modes.swarmMode,
+      p_disabled_modes: modes.disabledModes,
       p_updated_by: updatedBy,
       p_mark_ready: markReady,
     });
@@ -301,8 +295,7 @@ export async function setPaidModelPolicy(input: {
     }
 
     const next: PaidModelPolicy = {
-      swarmMode: normalizeSwarmMode(data.swarm_mode) ?? swarmMode,
-      disabledModes: normalizeDisabledModes(data.disabled_modes),
+      ...storedPolicy(data.swarm_mode, data.disabled_modes),
       updatedAt: typeof data.updated_at === 'string' ? data.updated_at : new Date().toISOString(),
       updatedBy: typeof data.updated_by === 'string' ? data.updated_by : updatedBy,
       version: Number(data.version),
@@ -323,25 +316,10 @@ export async function setPaidModelPolicy(input: {
 
   const { value: current, etag } = backend === 'blob'
     ? await readPolicyFromBlob()
-    : { value: memoryPolicy ?? defaultPolicy(), etag: undefined };
-
-  const disabledModes = new Set(current.disabledModes);
-  let swarmMode = input.swarmMode ?? current.swarmMode;
-  if (input.modeAvailability) {
-    const { id, enabled } = input.modeAvailability;
-    if (enabled) disabledModes.delete(id);
-    else disabledModes.add(id);
-    if (swarmMode !== 'legacy' && disabledModes.has(swarmMode)) {
-      const [fallback] = availableStudioModes([...disabledModes], Boolean(paidGeminiApiKey()));
-      if (fallback) swarmMode = fallback.id;
-    }
-  } else if (swarmMode !== 'legacy' && disabledModes.has(swarmMode)) {
-    throw new ModePolicyError(400, 'Enable this mode before setting it as the default.');
-  }
+    : { value: memoryPolicy ?? studioPolicy(true), etag: undefined };
 
   const next: PaidModelPolicy = {
-    swarmMode,
-    disabledModes: [...disabledModes],
+    ...updatedModes(current, input.modeAvailability),
     updatedAt: new Date().toISOString(),
     updatedBy,
   };

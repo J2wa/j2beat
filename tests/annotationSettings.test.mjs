@@ -91,14 +91,18 @@ assert.equal(wholeSong.statusCode,200);
 assert.equal(wholeSong.body.text,'{"suggestions":{}}');
 assert.deepEqual(calls[3],['suggest-global',body.audio,45,'gemini-2.5-flash',undefined,'Song.wav']);
 assert.equal((await invoke({...body,action:'suggest-global',audioDuration:0})).statusCode,400);
-await setPaidModelPolicy({modeAvailability:{id:'a1',enabled:false},updatedBy:'Admin'});
 for (const action of ['swarm-annotate', 'annotate', 'suggest-global']) {
- const rejected = await invoke({...body,action,swarmMode:'a1'});
- assert.equal(rejected.statusCode,403);
- assert.match(rejected.body.error,/Mode 1 \(A1\) is disabled/);
+ for (const swarmMode of ['a1','a2','balanced','budget','legacy']) {
+  const rejected = await invoke({...body,action,swarmMode});
+  assert.equal(rejected.statusCode,403);
+  assert.match(rejected.body.error,/retired/);
+ }
 }
+await setPaidModelPolicy({modeAvailability:{id:'b1',enabled:false},updatedBy:'Admin'});
+assert.equal((await invoke({...body,action:'swarm-annotate',swarmMode:'b1'})).statusCode,403);
 assert.equal(calls.length,4);
-assert.equal((await invoke({...body,action:'suggest-global',swarmMode:'a2'})).statusCode,200);
+await setPaidModelPolicy({modeAvailability:{id:'b1',enabled:true},updatedBy:'Admin'});
+assert.equal((await invoke({...body,action:'suggest-global',swarmMode:'b1'})).statusCode,200);
 console.log('Passed template-free analysis/refinement settings, ignored stale profile fields, correct model argument forwarding, and retained settings validation.');
 
 // Check the server assembly as well as the HTTP argument contract.
